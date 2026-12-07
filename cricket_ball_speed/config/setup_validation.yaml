@@ -1,0 +1,53 @@
+# ==============================================================================
+# Camera Setup Validation thresholds (used only by the setup-validation feature,
+# never by the speed engine).
+#
+# Thresholds the project already defines are read from their existing files:
+#   settings.yaml      video.min_fps, video.max_camera_displacement_px,
+#                      video.optical_flow_points, video.optical_flow_sample_stride
+#   camera_config.yaml camera_mounting.camera_height_*, camera_distance_behind_*
+# Pixel thresholds below are quoted for a video whose longer side is 1920 px.
+# ==============================================================================
+
+verification:
+  required_seconds: 5.0          # continuous run in which every live condition must hold
+  sample_interval_s: 0.25        # one frame is checked every this many seconds
+  max_analysed_seconds: 12.0     # only this much of the test video is analysed
+  timeout_seconds: 600
+
+wickets:
+  min_detection_fraction: 0.8    # wicket must be found in this share of sampled frames
+  component_frames: 12           # frames used to count stumps and bails
+  component_vote_fraction: 0.6   # share of those frames that must agree
+  min_height_px_stumps: 40       # raw image pixels
+  min_height_px_bails: 80        # below this a bail is thinner than ~1.5 px
+  edge_margin_frac: 0.005        # wicket must be this far inside the frame
+
+creases:
+  near_position_tolerance_m: 0.35
+  min_coverage: 0.20             # share of the line's columns that carry paint
+  min_span_set_widths: 3.0
+  per_frame_support_ratio: 0.5   # each sampled frame needs this share of the reference coverage
+
+alignment:
+  max_axis_tilt_deg: 12.0        # middle-stump axis, measured from image vertical
+  max_centre_offset_frac: 0.25   # each middle stump, from the image centre line
+  max_camera_lateral_offset_m: 1.0
+
+stability:
+  max_drift_px: 10.0             # total movement against the first frame
+  max_rotation_deg: 0.5
+  max_scale_change: 0.01
+  min_inliers: 20
+
+quality:
+  min_long_side_px: 1920
+  min_short_side_px: 1080
+  fps_tolerance: 0.5
+  max_irregular_frame_fraction: 0.02
+  max_blur_metric: 0.45          # 0 = sharp, 1 = fully blurred (Crete et al.)
+  max_blurry_frame_fraction: 0.10
+  min_mean_luma: 45
+  max_mean_luma: 215
+  max_clipped_high_fraction: 0.35
+  max_clipped_low_fraction: 0.35
