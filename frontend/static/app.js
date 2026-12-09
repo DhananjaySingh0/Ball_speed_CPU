@@ -12,6 +12,9 @@
 (function () {
   'use strict';
 
+  // All wording about checks, progress and problems comes from plain-language.js
+  const PT = window.PlainText;
+
   // Application State
   const state = {
     releaseTimeSec: null,        // when the ball was released (seconds into the video)
@@ -252,13 +255,13 @@
         devices.forEach((dev, idx) => {
           const opt = document.createElement('option');
           opt.value = dev.deviceId;
-          opt.textContent = dev.label || `Camera Device ${idx + 1}`;
+          opt.textContent = dev.label || `Camera ${idx + 1}`;
           el.cameraDeviceSelect.appendChild(opt);
         });
       } else {
         const opt = document.createElement('option');
         opt.value = 'default';
-        opt.textContent = 'Default Webcam / Camera';
+        opt.textContent = 'Default camera';
         el.cameraDeviceSelect.appendChild(opt);
       }
     } catch (e) {
@@ -289,7 +292,7 @@
           cardUi.showProgress(p);
           // keep the existing progress bar moving between the upload (10%) and the speed analysis (20%+)
           updateProgress(Math.max(10, Math.min(19, 10 + Math.round((p.pct || 0) * 0.09))),
-            `Validating the camera setup: ${p.stage}`);
+            p.stage);
         },
         askLowFps: cardUi.askLowFps,
         showReport: cardUi.showReport,
@@ -308,7 +311,7 @@
       console.error('live-gate.js did not load; live cannot be started.');
       if (el.startCameraBtn) {
         el.startCameraBtn.disabled = true;
-        el.startCameraBtn.title = 'The camera setup validation did not load. Reload the page.';
+        el.startCameraBtn.title = 'The camera check could not load. Please refresh the page.';
       }
       return;
     }
@@ -336,7 +339,7 @@
     const result = await liveGate.start();   // validates the camera setup; only then does live start
     if (result.outcome === 'ERROR' && el.cameraStateBadge) {
       el.cameraStateBadge.className = 'status-pill offline';
-      el.cameraStateBadge.textContent = 'Error';
+      el.cameraStateBadge.textContent = 'Problem';
     }
   }
 
@@ -362,7 +365,7 @@
   /** Records `seconds` from the selected camera for the setup validation, then releases the camera again. */
   async function captureSetupClip(seconds, onTick) {
     if (typeof MediaRecorder === 'undefined') {
-      throw new Error('This browser cannot record video, which the setup check needs.');
+      throw new Error('This browser cannot record video, which the camera check needs. Please try a different browser.');
     }
     const stream = await navigator.mediaDevices.getUserMedia(cameraConstraints());
     state.captureCancelled = false;
@@ -375,7 +378,7 @@
       recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
       const stopped = new Promise((resolve, reject) => {
         recorder.onstop = resolve;
-        recorder.onerror = (e) => reject((e && e.error) || new Error('Recording the setup clip failed.'));
+        recorder.onerror = (e) => reject((e && e.error) || new Error('Recording your test video failed. Please try again.'));
       });
       recorder.start(250);
       const startedAt = performance.now();
@@ -392,7 +395,7 @@
       if (recorder.state !== 'inactive') recorder.stop();
       await stopped;
       const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
-      if (blob.size === 0) throw new Error('The camera produced no video.');
+      if (blob.size === 0) throw new Error('The camera did not record anything. Please try again.');
       return blob;
     } finally {
       stream.getTracks().forEach((t) => t.stop());
@@ -422,9 +425,9 @@
 
     if (el.cameraStateBadge) {
       el.cameraStateBadge.className = 'status-pill online';
-      el.cameraStateBadge.textContent = 'Online';
+      el.cameraStateBadge.textContent = 'On';
     }
-    if (el.liveCameraBadgeText) el.liveCameraBadgeText.textContent = 'Connected (60 FPS)';
+    if (el.liveCameraBadgeText) el.liveCameraBadgeText.textContent = 'Connected';
     if (el.liveCameraBadge) el.liveCameraBadge.className = 'hud-badge success';
 
     const track = stream.getVideoTracks()[0];
@@ -433,7 +436,7 @@
       el.liveResolutionText.textContent = `${settings.width || 1280}x${settings.height || 720}`;
     }
     if (el.liveFpsText) {
-      el.liveFpsText.textContent = `${Math.round(settings.frameRate || 60)} FPS`;
+      el.liveFpsText.textContent = `${Math.round(settings.frameRate || 60)} per second`;
     }
 
     startLiveCanvasLoop();
@@ -472,9 +475,9 @@
 
     if (el.cameraStateBadge) {
       el.cameraStateBadge.className = 'status-pill';
-      el.cameraStateBadge.textContent = 'Offline';
+      el.cameraStateBadge.textContent = 'Off';
     }
-    if (el.liveCameraBadgeText) el.liveCameraBadgeText.textContent = 'Offline';
+    if (el.liveCameraBadgeText) el.liveCameraBadgeText.textContent = 'Off';
     if (el.liveCameraBadge) el.liveCameraBadge.className = 'hud-badge warning';
   }
 
@@ -502,7 +505,7 @@
       const timer = setTimeout(() => {
         if (accepted) return;
         try { socket.close(); } catch (_) { /* already closed */ }
-        reject(new Error('The server did not accept the live connection in time.'));
+        reject(new Error('The live connection took too long. Please try again.'));
       }, SOCKET_CONNECT_TIMEOUT_MS);
 
       socket.onmessage = (event) => {
@@ -523,7 +526,7 @@
       socket.onclose = (event) => {
         clearTimeout(timer);
         if (!accepted) {
-          reject(new Error(event.reason || `The connection was closed (code ${event.code}).`));
+          reject(new Error('The live connection was closed. Please try again.'));
           return;
         }
         handleSocketClosed(sessionId, event);
@@ -548,7 +551,7 @@
     if (state.socketClosing || !state.cameraRunning) return;   // we closed it ourselves
     if (event.code === 4403 || event.code === 4410) {          // the server ended or no longer allows this session
       stopLiveCamera();
-      alert(`The live session ended: ${event.reason || 'the server closed it'}.`);
+      alert(`Live has ended. ${PT.safeMessage(event.reason, 'Please start the camera again when you are ready.')}`);
       return;
     }
     // a dropped connection: try again a few times; the preview and delivery recording do not depend on it
@@ -565,7 +568,7 @@
 
   function setTelemetryOffline(offline) {
     if (el.liveCameraBadgeText) {
-      el.liveCameraBadgeText.textContent = offline ? 'Connected - telemetry offline' : 'Connected (60 FPS)';
+      el.liveCameraBadgeText.textContent = offline ? 'Connected - updates paused' : 'Connected';
     }
     if (el.liveCameraBadge) el.liveCameraBadge.className = `hud-badge ${offline ? 'warning' : 'success'}`;
   }
@@ -608,7 +611,7 @@
     const calibration = message.data.calibration_status || {};
     const camera = message.data.camera_status || {};
     const locked = Boolean(calibration.drs_line_present);
-    if (el.liveStumpsBadgeText) el.liveStumpsBadgeText.textContent = locked ? 'Stumps Locked' : 'Searching...';
+    if (el.liveStumpsBadgeText) el.liveStumpsBadgeText.textContent = locked ? 'Stumps found' : 'Looking for stumps...';
     if (el.liveStumpsBadge) el.liveStumpsBadge.className = `hud-badge ${locked ? 'success' : 'warning'}`;
     if (el.liveDrsBadge) el.liveDrsBadge.style.display = locked || state.liveDrsData ? 'flex' : 'none';
     if (camera.is_stable === false && el.liveCameraBadgeText) {
@@ -698,7 +701,7 @@
       if (el.liveRecordIndicator) el.liveRecordIndicator.style.display = 'flex';
       if (el.liveSpeedStatusBadge) {
         el.liveSpeedStatusBadge.className = 'measurement-pill calculating';
-        el.liveSpeedStatusBadge.textContent = 'RECORDING DELIVERY...';
+        el.liveSpeedStatusBadge.textContent = 'Recording the delivery...';
       }
 
       state.recordTimerInterval = setInterval(() => {
@@ -715,7 +718,7 @@
 
     } catch (err) {
       console.error('Failed to start MediaRecorder:', err);
-      alert('Could not record delivery video stream.');
+      alert('We could not record this delivery. Please check your camera and try again.');
     }
   }
 
@@ -741,7 +744,7 @@
 
     if (el.liveSpeedStatusBadge) {
       el.liveSpeedStatusBadge.className = 'measurement-pill calculating';
-      el.liveSpeedStatusBadge.textContent = 'CALCULATING SPEED...';
+      el.liveSpeedStatusBadge.textContent = 'Working out the speed...';
     }
 
     try {
@@ -754,7 +757,7 @@
         body: formData
       });
 
-      if (!upRes.ok) throw new Error(await serverError(upRes, 'Live delivery upload failed'));
+      if (!upRes.ok) throw new Error(await serverError(upRes, 'We could not upload this delivery. Please try again.'));
       const upData = await upRes.json();
 
       const analyzeRes = await fetch('/api/video/analyze', {
@@ -763,30 +766,30 @@
         body: JSON.stringify({ video_path: upData.file_path, player_id: upData.player_id })
       });
 
-      if (!analyzeRes.ok) throw new Error(await serverError(analyzeRes, 'Analysis start failed'));
+      if (!analyzeRes.ok) throw new Error(await serverError(analyzeRes, 'We could not start working out the speed. Please try again.'));
       const taskId = (await analyzeRes.json()).task_id;
 
       let task = { status: 'processing' };
       while (task.status !== 'completed' && task.status !== 'failed') {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         const statusRes = await fetch(`/api/video/analysis_status/${taskId}`);
-        if (statusRes.status === 404) throw new Error('Analysis task not found');
+        if (statusRes.status === 404) throw new Error('We lost track of this delivery. Please record it again.');
         if (statusRes.ok) task = await statusRes.json();
       }
-      if (task.status === 'failed') throw new Error(task.error || 'Analysis failed');
+      if (task.status === 'failed') throw new Error(PT.problem(task.error, 'We could not work out the speed of this delivery. Please record it again.'));
 
       const resultRes = await fetch(`/api/video/analysis_result/${taskId}`);
-      if (!resultRes.ok) throw new Error(await serverError(resultRes, 'Could not fetch analysis result'));
+      if (!resultRes.ok) throw new Error(await serverError(resultRes, 'We could not get the speed result. Please try again.'));
       displayLiveDeliveryResult(await resultRes.json());
 
     } catch (e) {
       console.error('Live delivery processing error:', e);
       if (el.liveSpeedStatusBadge) {
         el.liveSpeedStatusBadge.className = 'measurement-pill not-measured';
-        el.liveSpeedStatusBadge.textContent = 'PROCESSING FAILED';
-        el.liveSpeedStatusBadge.title = e.message;
+        el.liveSpeedStatusBadge.textContent = 'Could not work out the speed';
+        el.liveSpeedStatusBadge.title = PT.problem(e && e.message, 'Please try recording the delivery again.');
       }
-      alert(`Live delivery could not be processed: ${e.message}`);
+      alert(`We could not work out the speed of this delivery. ${PT.problem(e && e.message, 'Please try recording it again.')}`);
     }
   }
 
@@ -805,7 +808,7 @@
 
     if (el.liveSpeedStatusBadge) {
       el.liveSpeedStatusBadge.className = 'measurement-pill measured';
-      el.liveSpeedStatusBadge.textContent = `${status}: ${speedKmh.toFixed(1)} KM/H`;
+      el.liveSpeedStatusBadge.textContent = `${speedStatusWord(status)}: ${speedKmh.toFixed(1)} km/h`;
     }
 
     state.sessionDeliveries.unshift({
@@ -835,7 +838,7 @@
         <div style="display:flex; align-items:center; gap:10px;">
           <span style="font-weight:700; color:var(--navy-accent); font-size:14px;">#${state.sessionDeliveries.length - idx}</span>
           <strong style="font-size:16px; color:#0f172a;">${d.speedKmh} km/h</strong>
-          <span style="font-size:12px; color:#64748b;">(C1-C2: ${d.c1c2Kmh})</span>
+          <span style="font-size:12px; color:#64748b;">(release to crease: ${d.c1c2Kmh} km/h)</span>
         </div>
         <span style="font-size:11px; font-weight:600; color:#64748b;">${d.time}</span>
       </div>
@@ -848,7 +851,7 @@
     try {
       if (el.liveAutoCalibBtn) {
         el.liveAutoCalibBtn.disabled = true;
-        el.liveAutoCalibBtn.textContent = 'Calibrating...';
+        el.liveAutoCalibBtn.textContent = 'Marking the pitch...';
       }
 
       const base64Data = canvas.toDataURL('image/jpeg', 0.85);
@@ -866,19 +869,22 @@
         if (data.success) {
           state.liveDrsData = data;
           if (el.liveDrsBadge) el.liveDrsBadge.style.display = 'flex';
-          if (el.liveStumpsBadgeText) el.liveStumpsBadgeText.textContent = 'Stumps Locked';
+          if (el.liveStumpsBadgeText) el.liveStumpsBadgeText.textContent = 'Stumps found';
           if (el.liveStumpsBadge) el.liveStumpsBadge.className = 'hud-badge success';
-          alert('Pitch calibrated successfully! 20.12m DRS crease lines active.');
+          alert('Done! The pitch is now marked on the screen.');
         } else {
-          alert('Could not automatically detect stumps in current frame. Ensure stumps are clearly visible in the camera.');
+          alert('We could not find the stumps in the picture. Make sure the stumps are clearly visible to the camera, then try again.');
         }
+      } else {
+        alert('We could not mark the pitch. Please try again.');
       }
     } catch (e) {
       console.error('Calibration error:', e);
+      alert('We could not mark the pitch. Please try again.');
     } finally {
       if (el.liveAutoCalibBtn) {
         el.liveAutoCalibBtn.disabled = false;
-        el.liveAutoCalibBtn.textContent = '🎯 Auto-Calibrate Pitch';
+        el.liveAutoCalibBtn.textContent = '🎯 Mark the Pitch Automatically';
       }
     }
   }
@@ -891,11 +897,11 @@
       const res = await fetch('/api/health');
       if (res.ok) {
         if (el.systemStatusPill) el.systemStatusPill.className = 'status-pill online';
-        if (el.systemStatusText) el.systemStatusText.textContent = 'AI Ready';
+        if (el.systemStatusText) el.systemStatusText.textContent = 'Ready';
       }
     } catch {
       if (el.systemStatusPill) el.systemStatusPill.className = 'status-pill offline';
-      if (el.systemStatusText) el.systemStatusText.textContent = 'Offline';
+      if (el.systemStatusText) el.systemStatusText.textContent = 'Not connected';
     }
   }
 
@@ -907,7 +913,7 @@
         const data = await res.json();
         const videos = data.sample_videos || [];
         if (videos.length === 0) {
-          el.sampleChipsList.innerHTML = '<span style="font-size:12px; color:#64748b;">No local test videos found.</span>';
+          el.sampleChipsList.innerHTML = '<span style="font-size:12px; color:#64748b;">No sample videos are available.</span>';
           return;
         }
 
@@ -915,14 +921,14 @@
         videos.forEach(v => {
           const btn = document.createElement('button');
           btn.className = 'sample-chip';
-          const dur = v.metadata && v.metadata.duration_seconds ? `${v.metadata.duration_seconds}s` : '';
+          const dur = v.metadata && v.metadata.duration_seconds ? `${v.metadata.duration_seconds} seconds` : '';
           btn.innerHTML = `⚡ <strong>${escapeHtml(v.name)}</strong> <small style="opacity:0.75;">(${dur})</small>`;
           btn.addEventListener('click', () => loadServerVideo(v.path, v.name, v.metadata));
           el.sampleChipsList.appendChild(btn);
         });
       }
     } catch (e) {
-      el.sampleChipsList.innerHTML = '<span style="font-size:12px; color:#64748b;">Ready for video upload.</span>';
+      el.sampleChipsList.innerHTML = '<span style="font-size:12px; color:#64748b;">You can upload your own video above.</span>';
     }
   }
 
@@ -936,7 +942,7 @@
 
   async function serverError(res, fallback) {
     const data = await res.json().catch(() => null);
-    return data && typeof data.detail === 'string' ? data.detail : `${fallback} with status ${res.status}`;
+    return PT.problem(data && typeof data.detail === 'string' ? data.detail : '', fallback);
   }
 
   // --------------------------------------------------------------------------
@@ -954,12 +960,12 @@
     const hasValidExt = validExtensions.some(ext => lowerName.endsWith(ext));
 
     if (!hasValidExt) {
-      alert('Unsupported format. Please upload an MP4, MOV, AVI, or WEBM video file.');
+      alert('This video type is not supported. Please choose an MP4, MOV, AVI or WEBM video.');
       return;
     }
 
     if (file.size > 500 * 1024 * 1024) {
-      alert('File size exceeds the 500 MB limit.');
+      alert('This video is too large. Please choose a video under 500 MB.');
       return;
     }
 
@@ -978,13 +984,13 @@
 
     // Populate basic metadata
     if (el.metaFilename) el.metaFilename.textContent = file.name;
-    if (el.metaResolution) el.metaResolution.textContent = 'Detecting...';
-    if (el.metaFps) el.metaFps.textContent = '60 FPS (approx)';
-    if (el.metaDuration) el.metaDuration.textContent = `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+    if (el.metaResolution) el.metaResolution.textContent = 'Reading...';
+    if (el.metaFps) el.metaFps.textContent = 'Reading...';
+    if (el.metaDuration) el.metaDuration.textContent = 'Reading...';
 
     el.mainVideoPlayer.onloadedmetadata = () => {
       if (el.metaResolution) el.metaResolution.textContent = `${el.mainVideoPlayer.videoWidth} x ${el.mainVideoPlayer.videoHeight}`;
-      if (el.metaDuration) el.metaDuration.textContent = `${el.mainVideoPlayer.duration.toFixed(1)}s`;
+      if (el.metaDuration) el.metaDuration.textContent = `${el.mainVideoPlayer.duration.toFixed(1)} seconds`;
     };
 
     // Reset speed readouts to Calculating state
@@ -995,7 +1001,7 @@
     if (inputValidation) inputValidation.clear();
 
     // 2. AUTOMATIC UPLOAD, SETUP VALIDATION & BACKGROUND SPEED ANALYSIS
-    updateProgress(10, 'Uploading video to analysis server...');
+    updateProgress(10, 'Uploading your video...');
     showProgressCard(true);
 
     const formData = new FormData();
@@ -1009,7 +1015,7 @@
       });
 
       if (!uploadRes.ok) {
-        throw new Error(await serverError(uploadRes, 'Upload failed'));
+        throw new Error(await serverError(uploadRes, 'We could not upload your video. Please try again.'));
       }
 
       const uploadData = await uploadRes.json();
@@ -1040,7 +1046,7 @@
     } catch (err) {
       console.error('Upload / processing error:', err);
       showProgressCard(false);
-      resetSpeedDisplayToError(err.message || 'Processing failed');
+      resetSpeedDisplayToError(PT.problem(err && err.message, 'We could not work out the speed. Please try again.'));
     }
   }
 
@@ -1101,8 +1107,8 @@
   function applyMetadataToUI(meta) {
     if (el.metaFilename) el.metaFilename.textContent = meta.file_name || state.currentVideoName;
     if (el.metaResolution) el.metaResolution.textContent = `${meta.width} x ${meta.height}`;
-    if (el.metaFps) el.metaFps.textContent = `${meta.fps ? meta.fps.toFixed(2) : 60} FPS`;
-    if (el.metaDuration) el.metaDuration.textContent = `${meta.duration_seconds ? meta.duration_seconds.toFixed(2) : 0}s (${meta.total_frames || 0} frames)`;
+    if (el.metaFps) el.metaFps.textContent = meta.fps ? `${meta.fps.toFixed(0)} per second` : 'Not available';
+    if (el.metaDuration) el.metaDuration.textContent = `${meta.duration_seconds ? meta.duration_seconds.toFixed(1) : 0} seconds`;
   }
 
   // --------------------------------------------------------------------------
@@ -1116,7 +1122,7 @@
 
     state.isAnalyzing = true;
     showProgressCard(true);
-    updateProgress(20, 'Analyzing delivery stride & bowling kinematics...');
+    updateProgress(20, 'Working out the bowling speed...');
 
     try {
       const res = await fetch('/api/video/analyze', {
@@ -1131,7 +1137,7 @@
       });
 
       if (!res.ok) {
-        throw new Error(await serverError(res, 'Analysis failed'));
+        throw new Error(await serverError(res, 'We could not work out the speed. Please try again.'));
       }
 
       const data = await res.json();
@@ -1143,7 +1149,7 @@
     } catch (e) {
       console.error('Trigger speed analysis error:', e);
       showProgressCard(false);
-      resetSpeedDisplayToError(e.message || 'Could not start analysis');
+      resetSpeedDisplayToError(PT.problem(e && e.message, 'We could not start working out the speed. Please try again.'));
     }
   }
 
@@ -1155,7 +1161,7 @@
 
         const data = await res.json();
         const pct = Math.max(25, data.progress_pct || 0);
-        const stage = data.stage || 'Calculating ball velocity...';
+        const stage = PT.stage(data.stage, 'Working out the speed...');
 
         updateProgress(pct, stage);
 
@@ -1169,7 +1175,7 @@
           state.pollInterval = null;
           state.isAnalyzing = false;
           showProgressCard(false);
-          resetSpeedDisplayToError(data.error || 'Analysis failed');
+          resetSpeedDisplayToError(PT.problem(data.error, 'We could not work out the speed for this video. Please try another video.'));
         }
       } catch (err) {
         console.debug('Polling transient error:', err);
@@ -1178,10 +1184,10 @@
   }
 
   async function retrieveAnalysisResult(taskId) {
-    updateProgress(100, 'Speed calculation completed!');
+    updateProgress(100, 'Done! Your speed is ready.');
     try {
       const res = await fetch(`/api/video/analysis_result/${taskId}`);
-      if (!res.ok) throw new Error('Could not fetch analysis result');
+      if (!res.ok) throw new Error('We could not get your result. Please try again.');
 
       const result = await res.json();
       state.analysisResult = result;
@@ -1195,7 +1201,7 @@
     } catch (e) {
       console.error('Retrieve result error:', e);
       showProgressCard(false);
-      resetSpeedDisplayToError('Results could not be read');
+      resetSpeedDisplayToError('We could not get your result. Please try again.');
     }
   }
 
@@ -1243,13 +1249,13 @@
     if (el.speedStatusBadge) {
       if (isMeasured) {
         el.speedStatusBadge.className = 'measurement-pill measured';
-        el.speedStatusBadge.textContent = 'MEASURED';
+        el.speedStatusBadge.textContent = 'Measured';
       } else if (isEstimated) {
         el.speedStatusBadge.className = 'measurement-pill estimated';
-        el.speedStatusBadge.textContent = 'ESTIMATED';
+        el.speedStatusBadge.textContent = 'Estimated';
       } else {
         el.speedStatusBadge.className = 'measurement-pill not-measured';
-        el.speedStatusBadge.textContent = 'NOT MEASURED';
+        el.speedStatusBadge.textContent = 'Not measured';
       }
     }
 
@@ -1257,7 +1263,7 @@
     if (el.liveVideoBadge && el.liveBadgeSpeedVal && el.liveBadgeStatus) {
       if (speed !== null && speed !== undefined) {
         el.liveBadgeSpeedVal.textContent = speed.toFixed(1);
-        el.liveBadgeStatus.textContent = isMeasured ? 'MEASURED' : 'ESTIMATED';
+        el.liveBadgeStatus.textContent = isMeasured ? 'Measured' : 'Estimated';
         el.liveBadgeStatus.style.color = isMeasured ? '#22c55e' : '#f59e0b';
         state.liveBadgeSpeedReady = true;
         state.releaseTimeSec = (result.release_time_sec !== null && result.release_time_sec !== undefined)
@@ -1272,11 +1278,12 @@
     // 3. Uncertainty
     if (el.speedUncertaintyText) {
       if (unc !== null && unc !== undefined) {
-        el.speedUncertaintyText.textContent = `±${unc.toFixed(1)} km/h uncertainty`;
+        el.speedUncertaintyText.textContent = `Could be off by about ${unc.toFixed(1)} km/h`;
       } else if (result.speed_method === 'along_pitch_average') {
-        el.speedUncertaintyText.textContent = 'Secondary along-pitch average (V5)';
+        el.speedUncertaintyText.textContent = 'Worked out from the average speed along the pitch';
       } else {
-        el.speedUncertaintyText.textContent = result.rejection_reason || 'Uncertainty unavailable';
+        el.speedUncertaintyText.textContent = result.rejection_reason
+          ? PT.speedNote(result.rejection_reason) : 'We could not tell how accurate this is';
       }
     }
 
@@ -1308,12 +1315,12 @@
 
   function resetSpeedDisplayToCalculating() {
     if (el.speedDisplayNumber) el.speedDisplayNumber.textContent = '--.-';
-    if (el.speedMphDisplay) el.speedMphDisplay.textContent = 'Calculating...';
+    if (el.speedMphDisplay) el.speedMphDisplay.textContent = 'Working it out...';
     if (el.speedStatusBadge) {
       el.speedStatusBadge.className = 'measurement-pill not-measured';
-      el.speedStatusBadge.textContent = 'CALCULATING...';
+      el.speedStatusBadge.textContent = 'Working it out...';
     }
-    if (el.speedUncertaintyText) el.speedUncertaintyText.textContent = 'Evaluating ball kinematics...';
+    if (el.speedUncertaintyText) el.speedUncertaintyText.textContent = 'Following the ball...';
     if (el.c1c2SpeedVal) el.c1c2SpeedVal.textContent = '--.- km/h';
     if (el.qcScoreVal) el.qcScoreVal.textContent = '-- / 100';
     state.liveBadgeSpeedReady = false;
@@ -1326,13 +1333,13 @@
   }
 
   function resetSpeedDisplayToError(errorMsg) {
-    if (el.speedDisplayNumber) el.speedDisplayNumber.textContent = 'ERR';
-    if (el.speedMphDisplay) el.speedMphDisplay.textContent = 'Check video';
+    if (el.speedDisplayNumber) el.speedDisplayNumber.textContent = '--.-';
+    if (el.speedMphDisplay) el.speedMphDisplay.textContent = 'Please check your video';
     if (el.speedStatusBadge) {
       el.speedStatusBadge.className = 'measurement-pill not-measured';
-      el.speedStatusBadge.textContent = 'ERROR';
+      el.speedStatusBadge.textContent = 'Problem';
     }
-    if (el.speedUncertaintyText) el.speedUncertaintyText.textContent = errorMsg || 'Processing failed';
+    if (el.speedUncertaintyText) el.speedUncertaintyText.textContent = errorMsg || 'We could not work out the speed. Please try again.';
   }
 
   // --------------------------------------------------------------------------
@@ -1356,6 +1363,11 @@
     if (el.progressFill) el.progressFill.style.width = `${Math.min(100, Math.max(0, pct))}%`;
     if (el.progressPctText) el.progressPctText.textContent = `${Math.round(pct)}%`;
     if (el.progressStageText) el.progressStageText.textContent = stage;
+  }
+
+  /** Everyday words for the status the speed engine reports. */
+  function speedStatusWord(status) {
+    return { MEASURED: 'Measured', ESTIMATED: 'Estimated' }[status] || 'Not measured';
   }
 
   function escapeHtml(str) {

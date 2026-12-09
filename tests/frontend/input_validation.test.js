@@ -131,46 +131,46 @@
     eq(summary.map((n) => n.dataset.check), failed.map((n) => n.dataset.check), 'the summary lists every failure');
     // and each failed check carries state, reason, measured value and expected threshold
     failed.forEach((li) => {
-      eq(li.querySelector('.lg-state').textContent, 'FAIL');
-      assert(/did not meet its limit/.test(li.querySelector('.lg-reason').textContent), 'reason missing');
+      eq(li.querySelector('.lg-state').textContent, 'Needs attention');
+      assert(/try again/.test(li.querySelector('.lg-reason').textContent), 'what to do next is missing');
       const cells = [...li.querySelectorAll('tbody td')].map((n) => n.textContent);
-      eq(cells[2], '>= 5', 'expected threshold');
+      eq(cells[2], 'at least 5', 'expected threshold');
       assert(cells[1] !== '9', 'measured value of the failure');
     });
-    summary.forEach((li) => assert(/did not meet its limit/.test(li.textContent), 'reason missing in the summary'));
+    summary.forEach((li) => assert(/try again/.test(li.textContent) && !/did not meet its limit/.test(li.textContent), 'reason missing in the summary'));
     eq(JSON.stringify(view), before, 'the report data is not modified by showing it');
     return c;
   }
 
   test('2. one failed check: overall FAIL, that check shown with its reason, the other nine PASS', () => {
     const c = checkReportShows(['near_wicket']);
-    eq(c.body.querySelector('.lg-overall').textContent, 'OVERALL: FAIL');
-    assert(/9 of 10 checks passed, 1 failed/.test(c.body.querySelector('.lg-counts').textContent));
-    eq(c.body.querySelector('.iv-failed-title').textContent, '1 failed check');
+    eq(c.body.querySelector('.lg-overall').textContent, 'Camera setup needs attention');
+    assert(/9 of 10 checks passed, 1 need attention/.test(c.body.querySelector('.lg-counts').textContent));
+    eq(c.body.querySelector('.iv-failed-title').textContent, '1 check needs attention');
     assert(c.card.dataset.tone === 'fail');
   });
 
   test('3. several failed checks: ALL are shown, not only the first', () => {
     const c = checkReportShows(['near_wicket', 'far_crease', 'camera_stability', 'continuous_verification']);
-    eq(c.body.querySelector('.iv-failed-title').textContent, '4 failed checks');
-    assert(/6 of 10 checks passed, 4 failed/.test(c.body.querySelector('.lg-counts').textContent));
+    eq(c.body.querySelector('.iv-failed-title').textContent, '4 checks need attention');
+    assert(/6 of 10 checks passed, 4 need attention/.test(c.body.querySelector('.lg-counts').textContent));
   });
 
   test('4. all checks fail: all ten are shown as FAIL with a reason', () => {
     const c = checkReportShows(CHECKS.map((x) => x[0]));
     eq(c.body.querySelectorAll('.lg-check.pass').length, 0);
     eq(c.body.querySelectorAll('.iv-failed li').length, 10);
-    assert(/0 of 10 checks passed, 10 failed/.test(c.body.querySelector('.lg-counts').textContent));
+    assert(/0 of 10 checks passed, 10 need attention/.test(c.body.querySelector('.lg-counts').textContent));
   });
 
   test('PASS report: overall PASS, ten green checks, no failure box', () => {
     const c = cardParts();
     c.ui.showReport(finished([]));
-    eq(c.body.querySelector('.lg-overall').textContent, 'OVERALL: PASS');
+    eq(c.body.querySelector('.lg-overall').textContent, 'Camera setup is good');
     eq(c.body.querySelectorAll('.lg-check.pass').length, 10);
     assert(!c.body.querySelector('.iv-failed'));
     assert(c.card.dataset.tone === 'pass');
-    assert(/Validated/.test(c.body.querySelector('.lg-time').textContent), 'timestamp');
+    assert(/Checked/.test(c.body.querySelector('.lg-time').textContent), 'timestamp');
   });
 
   test('a failure is never shown as a pass: the status comes from the report, not from a guess', () => {
@@ -179,7 +179,7 @@
     const c = cardParts();
     c.ui.showReport(view);
     eq(c.body.querySelectorAll('.lg-check.fail').length, 1);
-    eq(c.body.querySelector('.lg-overall').textContent, 'OVERALL: FAIL');
+    eq(c.body.querySelector('.lg-overall').textContent, 'Camera setup needs attention');
   });
 
   test('server text is shown as text, never as markup', () => {
@@ -189,7 +189,8 @@
     const c = cardParts();
     c.ui.showReport(view);
     assert(!c.body.querySelector('img') && !c.body.querySelector('b'), 'markup was interpreted');
-    assert(c.body.textContent.includes('<img src=x'));
+    assert(!c.body.textContent.includes('<img'), 'a technical reason is replaced by plain words');
+    assert(c.label.textContent.includes('<b>evil</b>.mp4'), 'the file name is shown as text');
     assert(!window.__xss);
   });
 
@@ -197,7 +198,7 @@
     const c = cardParts();
     c.ui.showReport(finished(['near_wicket']));
     c.toggle.click();
-    assert(c.body.hidden && /Show report/.test(c.toggle.textContent) && c.toggle.getAttribute('aria-expanded') === 'false');
+    assert(c.body.hidden && /Show results/.test(c.toggle.textContent) && c.toggle.getAttribute('aria-expanded') === 'false');
     c.toggle.click();
     assert(!c.body.hidden && c.body.querySelectorAll('.lg-check').length === 10);
   });
@@ -215,14 +216,18 @@
     const c = cardParts();
     c.ui.showReport(view);
     eq(c.body.querySelectorAll('.lg-check.fail').length, 10);
-    assert(/not verified: Corrupted/.test(c.body.textContent));
+    assert(/could not complete this check/.test(c.body.textContent), 'plain words for a check that could not run');
+    assert(!/Corrupted|not verified/.test(c.body.textContent), 'no raw engine text');
   });
 
   test('5b. the validation could not be started: an explicit error, never a pass', async () => {
     const h = harness([errored('x')]);
-    const result = await h.controller.run(upload(errored('The setup validation could not be started: disk full')));
+    const result = await h.controller.run(upload(errored('We could not start checking your camera setup for this video.')));
     eq([result.outcome, result.passed], ['ERROR', null]);
-    assert(h.log.includes('error:The setup validation could not be started: disk full'), h.log.join(', '));
+    assert(h.log.includes('error:We could not start checking your camera setup for this video.'), h.log.join(', '));
+    const technical = harness([errored('x')]);
+    await technical.controller.run(upload(errored('Traceback (most recent call last): ValueError at C:\\app\\x.py')));
+    assert(technical.log.includes('error:We could not finish checking this video.'), 'developer text is never shown: ' + technical.log.join(', '));
     assert(!h.log.some((e) => e.startsWith('report')));
   });
 
@@ -230,7 +235,7 @@
     const h = harness([finished([])]);
     const result = await h.controller.run({ file_name: 'a.mp4' });
     eq(result.outcome, 'ERROR');
-    assert(/could not be started/.test(result.message), result.message);
+    assert(/could not check this video/.test(result.message), result.message);
     eq(h.log.filter((e) => e.startsWith('get:')).length, 0);
   });
 
@@ -242,7 +247,8 @@
     const result = await h.controller.run(upload(running(10)));
     eq(result.outcome, 'ERROR');
     eq(h.log.filter((e) => e.startsWith('get:')).length, 3);
-    assert(/could not be reached/.test(result.message), result.message);
+    assert(/could not get the result/.test(result.message), result.message);
+    assert(!/server|reached/.test(result.message), 'no technical wording: ' + result.message);
     assert(!h.log.some((e) => e.startsWith('report')));
   });
 
@@ -253,33 +259,33 @@
   });
 
   test('6c. the validation record is gone (404): stops at once with the reason', async () => {
-    const h = harness([new GateError('http', 'Unknown input video validation.', { status: 404 })]);
+    const h = harness([new GateError('http', 'We could not find this camera setup check. Please upload your video again.', { status: 404 })]);
     const result = await h.controller.run(upload(running(0)));
     eq(result.outcome, 'ERROR');
     eq(h.log.filter((e) => e.startsWith('get:')).length, 1);
-    assert(/Unknown input video validation/.test(result.message));
+    assert(/could not find this camera setup check/.test(result.message));
   });
 
   test('6d. the backend reports that the validation failed to run (ERROR state)', async () => {
-    const h = harness([running(20), errored('The setup validation report could not be found.')]);
+    const h = harness([running(20), errored('We could not find the result of the camera setup check. Please try uploading your video again.')]);
     const result = await h.controller.run(upload(running(0)));
     eq([result.outcome, result.passed], ['ERROR', null]);
-    assert(/report could not be found/.test(result.message));
+    assert(/could not find the result/.test(result.message));
   });
 
   test('6e. a validation that never finishes ends in an error, not a pass', async () => {
     const h = harness([running(10)], { maxWaitMs: -1 });
     const result = await h.controller.run(upload(running(0)));
     eq(result.outcome, 'ERROR');
-    assert(/too long/.test(result.message));
+    assert(/taking too long/.test(result.message));
   });
 
   test('6f. the error card says the camera setup was not verified and that the speed analysis is separate', () => {
     const c = cardParts();
-    c.ui.showError({ message: 'The server could not be reached.', view: null });
+    c.ui.showError({ message: 'We could not connect. Please check your internet connection and try again.', view: null });
     const box = c.body.querySelector('.iv-error');
     assert(box && box.getAttribute('role') === 'alert');
-    assert(/could not be completed/.test(box.textContent) && /not verified/.test(box.textContent));
+    assert(/could not check this video/.test(box.textContent) && /could not confirm/.test(box.textContent));
     assert(c.card.dataset.tone === 'error' && c.toggle.hidden);
   });
 
@@ -289,12 +295,14 @@
     let api = createApi(reply(200, { id: 'r 1' }));
     await api.get('r 1');
     eq(calls, ['/api/video/validation/r%201']);
-    api = createApi(reply(404, { detail: 'Unknown input video validation.' }));
-    try { await api.get('x'); assert(false); } catch (e) { eq([e.status, e.message], [404, 'Unknown input video validation.']); }
+    api = createApi(reply(404, { detail: 'We could not find this camera setup check. Please upload your video again.' }));
+    try { await api.get('x'); assert(false); } catch (e) { eq([e.status, e.message], [404, 'We could not find this camera setup check. Please upload your video again.']); }
+    api = createApi(reply(500, { detail: 'Traceback: ValueError in v5.py' }));
+    try { await api.get('x'); assert(false); } catch (e) { eq(e.message, 'Something went wrong. Please try again.'); }
     api = createApi(async () => { throw new TypeError('Failed to fetch'); });
     try { await api.get('x'); assert(false); } catch (e) { eq(e.kind, 'network'); }
     api = createApi(async () => ({ ok: false, status: 502, json: async () => { throw new Error('no json'); } }));
-    try { await api.get('x'); assert(false); } catch (e) { assert(/502/.test(e.message)); }
+    try { await api.get('x'); assert(false); } catch (e) { assert(!/502/.test(e.message), 'no status code is shown'); }
   });
 
   // ===========================================================================
@@ -358,12 +366,12 @@
 
   test('progress is shown while validating: stage and percentage, with the file name', () => {
     const c = cardParts();
-    c.ui.showProgress({ fileName: 'ball4.mp4', stage: 'Detecting both wickets', pct: 40, state: 'RUNNING' });
-    assert(/Validating the camera setup: Detecting both wickets \(40%\)/.test(c.body.textContent), c.body.textContent);
+    c.ui.showProgress({ fileName: 'ball4.mp4', stage: 'Finding the stumps...', pct: 40, state: 'RUNNING' });
+    assert(/Checking your camera setup: Finding the stumps\.\.\. \(40%\)/.test(c.body.textContent), c.body.textContent);
     eq(c.label.textContent, 'ball4.mp4');
     assert(c.toggle.hidden && c.card.dataset.tone === 'running');
     c.ui.showProgress({ fileName: 'ball4.mp4', stage: 'Waiting', pct: 0, state: 'QUEUED' });
-    assert(/queued/.test(c.body.textContent));
+    assert(/Please wait/.test(c.body.textContent));
   });
 
   test('renderFailureSummary: nothing for a pass', () => {
@@ -432,7 +440,7 @@
   });
 
   test('6c. Continue but the validation cannot be started: an error, never a pass', async () => {
-    const h = fpsHarness('continue', null, new GateError('http', 'This video is not waiting for a setup validation.', { status: 404 }));
+    const h = fpsHarness('continue', null, new GateError('http', 'This video is not waiting for a camera setup check.', { status: 404 }));
     const result = await h.controller.run(uploadAt(30));
     eq(result.outcome, 'ERROR');
     assert(/not waiting/.test(result.message));
@@ -478,11 +486,13 @@
     const dialog = document.querySelector('.lg-dialog');
     eq(dialog.getAttribute('role'), 'dialog');
     eq(dialog.querySelector('.lg-title').textContent, 'Low Video Quality');
-    assert(dialog.textContent.includes('The video frame rate is below 35 FPS. The video quality is too low and may ' +
-      'affect ball detection, tracking, and speed calculation accuracy.'), dialog.textContent);
-    eq([...dialog.querySelectorAll('.iv-fps-row')].map((r) => r.textContent), ['Detected FPS30', 'Minimum recommended FPS35']);
-    assert(/Speed measurement accuracy may be affected/.test(dialog.textContent));
-    eq([...dialog.querySelectorAll('.lg-btn')].map((b) => b.textContent), ['Cancel', 'Continue']);
+    assert(dialog.textContent.includes('This video is not smooth enough. It records fewer than 35 pictures every second. ' +
+      'A choppy video can make it harder to follow the ball, so the speed may be less accurate.'), dialog.textContent);
+    eq([...dialog.querySelectorAll('.iv-fps-row')].map((r) => r.textContent),
+      ['Your video (pictures per second)30', 'Recommended (pictures per second)at least 35']);
+    assert(/Your speed result may be less accurate/.test(dialog.textContent));
+    assert(!/FPS|frame rate|detection|tracking|calculation|validation/i.test(dialog.textContent), 'no technical wording: ' + dialog.textContent);
+    eq([...dialog.querySelectorAll('.lg-btn')].map((b) => b.textContent), ['Cancel', 'Continue Anyway']);
     eq(document.activeElement.textContent, 'Cancel');
     dialog.querySelector('[data-action=continue]').click();
     eq(await answer, 'continue');
@@ -494,7 +504,7 @@
     const c = cardParts();
     let answer = c.ui.askLowFps(fpsCheck(null));
     const dialog = document.querySelector('.lg-dialog');
-    assert(/could not be detected/.test(dialog.textContent) && /Not available/.test(dialog.textContent));
+    assert(/could not tell how smooth/.test(dialog.textContent) && /Not available/.test(dialog.textContent));
     press(document.activeElement, 'Escape');
     eq(await answer, 'cancel');
     answer = c.ui.askLowFps(fpsCheck(29.97));

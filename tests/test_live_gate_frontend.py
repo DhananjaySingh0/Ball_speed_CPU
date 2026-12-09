@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGES = {
     "live_gate": (ROOT / "tests" / "frontend" / "live_gate.test.html", 30),
     "input_validation": (ROOT / "tests" / "frontend" / "input_validation.test.html", 25),
+    "plain_language": (ROOT / "tests" / "frontend" / "plain_language.test.html", 8),
 }
 
 _CANDIDATES = (
@@ -65,6 +66,9 @@ class LiveGateFrontend(unittest.TestCase):
 
     def test_input_validation_suite_passes(self):
         self.run_page("input_validation")
+
+    def test_plain_language_suite_passes(self):
+        self.run_page("plain_language")
 
 
 if __name__ == "__main__":

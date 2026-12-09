@@ -232,7 +232,7 @@
   });
 
   test('7b. the upload to the validation API fails', async () => {
-    const h = harness({ uploadError: httpError(409, 'A setup validation is already running.') });
+    const h = harness({ uploadError: httpError(409, 'Another camera setup check is already running.') });
     const result = await h.controller.start();
     eq([result.outcome, result.stage], ['ERROR', 'validation']);
     assert(/already running/.test(result.message), result.message);
@@ -286,8 +286,8 @@
     const h = harness({ openError: domError('NotReadableError') });
     const result = await h.controller.start();
     eq([result.outcome, result.stage], ['ERROR', 'camera']);
-    assert(/Setup validation was completed, but the live camera could not be started/.test(result.message), result.message);
-    assert(/Another application may be using it/.test(result.message), result.message);
+    assert(/Your camera setup was fine, but the live camera could not start/.test(result.message), result.message);
+    assert(/Another app may be using it/.test(result.message), result.message);
     never(h.log, 'api.activate', 'ws.connect', 'ui.live');
     assert(h.log.includes('camera.close'), 'the camera must be released');
     assert(h.log.includes('api.end:camera_failed'), 'the server must be told: ' + h.log.join(', '));
@@ -299,7 +299,7 @@
     const h = harness({ captureError: domError('NotAllowedError') });
     const result = await h.controller.start();
     eq([result.outcome, result.stage], ['ERROR', 'camera']);
-    assert(/for the setup check/.test(result.message) && /denied/.test(result.message), result.message);
+    assert(/for the setup check/.test(result.message) && /blocked/.test(result.message), result.message);
     never(h.log, 'api.upload', 'camera.open', 'api.activate');
     assert(h.log.includes('api.end:camera_failed'));
   });
@@ -316,7 +316,8 @@
     const h = harness({ socketError: new Error('The connection was closed (code 4403).') });
     const result = await h.controller.start();
     eq([result.outcome, result.stage], ['ERROR', 'websocket']);
-    assert(/code 4403/.test(result.message), result.message);
+    assert(/live connection could not be made/.test(result.message), result.message);
+    assert(!/4403|code/.test(result.message), 'no code is shown to the person: ' + result.message);
     assert(h.log.includes('camera.close'), 'the camera must be released');
     assert(h.log.includes('api.end:websocket_failed'), 'the server must be told');
     never(h.log, 'ui.live');
@@ -434,25 +435,28 @@
     eq(calls[5].options.body.get('file').name, 'live_setup_clip.webm');
     eq(calls[6].options.body.get('file').name, 'live_setup_clip.mp4');
 
-    api = createApi(reply(409, { detail: 'A live camera session is already starting or running.' }));
+    api = createApi(reply(409, { detail: 'Live is already starting or running.' }));
     try { await api.createSession(); assert(false, 'should have thrown'); } catch (e) {
-      eq([e.kind, e.status, e.message], ['http', 409, 'A live camera session is already starting or running.']);
+      eq([e.kind, e.status, e.message], ['http', 409, 'Live is already starting or running.']);
     }
     api = createApi(reply(422, { detail: [{ msg: 'Field required' }] }));
     try { await api.uploadClip('s1', new Blob(['x'])); assert(false); } catch (e) { eq(e.message, 'Field required'); }
     api = createApi(async () => { throw new TypeError('Failed to fetch'); });
     try { await api.createSession(); assert(false); } catch (e) { eq(e.kind, 'network'); }
     api = createApi(async () => ({ ok: false, status: 502, json: async () => { throw new Error('not json'); } }));
-    try { await api.createSession(); assert(false); } catch (e) { assert(/502/.test(e.message), e.message); }
+    try { await api.createSession(); assert(false); } catch (e) { eq(e.message, 'Something went wrong. Please try again.'); assert(!/502/.test(e.message), 'no status code is shown'); }
   });
 
   test('error wording', () => {
     assert(/already starting or running|already starting/.test(describeError('session', httpError(409, 'x'))));
-    assert(/denied/.test(describeError('camera', domError('NotAllowedError'), 'setup')));
+    assert(/blocked/.test(describeError('camera', domError('NotAllowedError'), 'setup')));
     assert(/No camera was found/.test(describeError('camera', domError('NotFoundError'), 'live')));
-    assert(/1280x720/.test(describeError('camera', domError('OverconstrainedError'), 'live')));
+    assert(/1280 x 720/.test(describeError('camera', domError('OverconstrainedError'), 'live')));
     assert(/boom/.test(describeError('camera', new Error('boom'), 'live')));
-    assert(/live was not started/.test(describeError('validation', new Error('x'))));
+    assert(/Live was not started/.test(describeError('validation', new Error('x'))));
+    // developer wording from a server is never shown
+    const leaked = describeError('validation', new Error('Traceback: ValueError at C:\\app\\v5.py'));
+    assert(!/Traceback|ValueError|v5/.test(leaked), leaked);
   });
 
   // ===========================================================================
@@ -466,31 +470,32 @@
   const newUi = () => createDomUi({ document, host: stage, startButton, setupBadge: badge, setupBadgeText: badgeText });
   const press = (node, key) => node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
 
-  test('3. report: overall FAIL, every check with PASS/FAIL, measured values, expected thresholds, reasons, time', () => {
+  test('3. report: overall result, every check passed or needing attention, measured values, what we need, reasons, time', () => {
     const view = failedView('near_wicket', 'far_crease', 'video_quality');
     const dom = renderReport(document, view);
     eq(dom.querySelectorAll('.lg-check').length, 10, 'every check is listed');
     eq(dom.querySelectorAll('.lg-check.fail').length, 3);
     eq(dom.querySelectorAll('.lg-check.pass').length, 7);
     const overall = dom.querySelector('.lg-overall');
-    eq(overall.textContent, 'OVERALL: FAIL');
+    eq(overall.textContent, 'Camera setup needs attention');
     assert(overall.classList.contains('fail'));
-    assert(/7 of 10 checks passed, 3 failed/.test(dom.querySelector('.lg-counts').textContent));
-    assert(/Validated/.test(dom.querySelector('.lg-time').textContent), 'timestamp missing');
-    ['Near wicket', 'Far popping crease', 'Focus, exposure and FPS'].forEach((name) => {
+    assert(/7 of 10 checks passed, 3 need attention/.test(dom.querySelector('.lg-counts').textContent));
+    assert(/Checked/.test(dom.querySelector('.lg-time').textContent), 'timestamp missing');
+    ['Stumps closest to the camera', 'Crease line at the far end', 'Picture quality'].forEach((name) => {
       const li = [...dom.querySelectorAll('.lg-check.fail')].find((n) => n.textContent.includes(name));
       assert(li, `${name} is not shown as failed`);
-      assert(/did not meet its limit/.test(li.querySelector('.lg-reason').textContent), 'failure reason missing');
-      assert(li.querySelector('.lg-state').textContent === 'FAIL');
+      assert(/try again/.test(li.querySelector('.lg-reason').textContent), 'what to do next is missing');
+      assert(!/did not meet its limit/.test(li.textContent), 'the raw reason must not be shown');
+      assert(li.querySelector('.lg-state').textContent === 'Needs attention');
       assert(li.querySelector('details').open, 'measurements of a failed check start expanded');
       const cells = [...li.querySelectorAll('tbody td')].map((n) => n.textContent);
-      eq(cells, ['Value', '3', '>= 5'], 'measured value and expected threshold');
+      eq(cells, ['Measurement', '3', 'at least 5'], 'measured value and expected threshold');
     });
     const ok = dom.querySelector('.lg-check.pass');
-    eq(ok.querySelector('.lg-state').textContent, 'PASS');
+    eq(ok.querySelector('.lg-state').textContent, 'Passed');
     assert(!ok.querySelector('details').open);
     const pass = renderReport(document, passedView());
-    eq(pass.querySelector('.lg-overall').textContent, 'OVERALL: PASS');
+    eq(pass.querySelector('.lg-overall').textContent, 'Camera setup is good');
     assert(pass.querySelector('.lg-overall').classList.contains('pass'));
   });
 
@@ -501,21 +506,22 @@
     const dom = renderReport(document, view);
     stage.append(dom);
     assert(!dom.querySelector('img') && !dom.querySelector('b'), 'markup from the server was interpreted');
-    assert(dom.textContent.includes('<img src=x'), 'the text should still be visible');
+    assert(dom.textContent.includes('<b>bold</b>'), 'the measured text should still be visible');
+    assert(!dom.textContent.includes('<img'), 'a technical reason is replaced by plain words, never shown');
     assert(!window.__xss);
     dom.remove();
   });
 
-  test('failure popup: Cancel and a clearly visible Bypass Checks; focus starts on Cancel', async () => {
+  test('failure popup: Cancel and a clearly visible Start Anyway; focus starts on Cancel', async () => {
     cleanDom();
     const ui = newUi();
     const answer = ui.askBypass(failedView('near_wicket', 'far_wicket'));
     const dialog = document.querySelector('.lg-dialog');
     eq(dialog.getAttribute('role'), 'dialog');
     eq(dialog.getAttribute('aria-modal'), 'true');
-    assert(document.getElementById(dialog.getAttribute('aria-labelledby')).textContent.includes('validation failed'));
-    eq([...dialog.querySelectorAll('.lg-btn')].map((b) => b.textContent), ['Cancel', 'Bypass Checks']);
-    assert(dialog.querySelector('.lg-btn.bypass'), 'Bypass Checks needs its own prominent style');
+    assert(document.getElementById(dialog.getAttribute('aria-labelledby')).textContent.includes('Camera Setup Needs Attention'));
+    eq([...dialog.querySelectorAll('.lg-btn')].map((b) => b.textContent), ['Cancel', 'Start Anyway']);
+    assert(dialog.querySelector('.lg-btn.bypass'), 'Start Anyway needs its own prominent style');
     eq(document.activeElement.textContent, 'Cancel', 'the safe choice has the focus');
     assert(dialog.querySelectorAll('.lg-check.fail').length === 2 && dialog.querySelector('.lg-overall.fail'));
     dialog.querySelector('[data-action=bypass]').click();
@@ -554,9 +560,9 @@
     let answer = ui.confirmBypass(view);
     const dialog = document.querySelector('.lg-dialog');
     eq([...dialog.querySelectorAll('.lg-failed-list li')].map((n) => n.textContent),
-      ['Near wicket - 3 stumps + 2 bails', 'Camera stability']);
-    assert(/2 setup checks failed/.test(dialog.textContent));
-    assert(/kept for auditing/.test(dialog.textContent));
+      ['Stumps closest to the camera', 'Camera held steady']);
+    assert(/2 checks did not pass/.test(dialog.textContent));
+    assert(/keep a note of the problems/.test(dialog.textContent));
     eq(document.activeElement.textContent, 'Go back');
     document.querySelector('[data-action=back]').click();
     eq(await answer, false);
@@ -583,16 +589,16 @@
     startButton.textContent = '▶ Start Camera';
     const ui2 = newUi();
     ui2.setBusy(true);
-    assert(startButton.disabled && /Validating/.test(startButton.textContent));
+    assert(startButton.disabled && /Checking your setup/.test(startButton.textContent));
     ui2.setBusy(false);
     assert(!startButton.disabled && startButton.textContent === '▶ Start Camera');
 
-    ui.showProgress('Detecting both wickets', 40);
+    ui.showProgress('Finding the stumps...', 40);
     const panel = stage.querySelector('.lg-panel');
-    assert(panel && !panel.hidden && /Detecting both wickets/.test(panel.textContent));
+    assert(panel && !panel.hidden && /Finding the stumps/.test(panel.textContent));
     eq(panel.querySelector('.lg-meter > div').style.width, '40%');
     ui.showPass(passedView());
-    assert(/Setup validation: PASS/.test(panel.textContent) && panel.classList.contains('pass'));
+    assert(/Camera setup is good/.test(panel.textContent) && panel.classList.contains('pass'));
     assert(/All 10 checks passed/.test(panel.textContent));
     ui.hideProgress();
     assert(panel.hidden);
@@ -604,17 +610,44 @@
     assert(!document.querySelector('.lg-overlay'));
   });
 
-  test('live badge shows PASS, or BYPASSED with the number of failed checks', () => {
+  test('live badge shows GOOD, or NEEDS ATTENTION with the number of checks that did not pass', () => {
     const ui = newUi();
     ui.showLive(passedView());
-    eq(badgeText.textContent, 'PASS');
+    eq(badgeText.textContent, 'GOOD');
     assert(badge.classList.contains('success') && badge.style.display === 'flex');
     ui.showLive(bypassedView('near_wicket', 'far_wicket'));
-    eq(badgeText.textContent, 'BYPASSED (2 failed)');
+    eq(badgeText.textContent, 'NEEDS ATTENTION (2)');
     assert(badge.classList.contains('warning'));
-    assert(/Near wicket/.test(badge.title) && /Far wicket/.test(badge.title));
+    assert(/Stumps closest to the camera/.test(badge.title) && /Stumps at the far end/.test(badge.title));
     ui.hideLive();
     eq(badge.style.display, 'none');
+  });
+
+  test('no technical word is on screen in a failed report, the popups or the progress panel', async () => {
+    cleanDom();
+    const TECH = /\b(FAIL|px|FPS|DRS|V5|JSON|API|HTTP|WebSocket|bypass|validation|calibrat\w*|reprojection|homography|kinematic\w*|telemetry|session|server)\b|OVERALL|\bnull\b|undefined|NaN/i;
+    const view = failedView('near_wicket', 'metric_calibration', 'video_quality', 'camera_stability');
+    view.validation.checks.forEach((c) => {
+      c.measurements = [{ name: 'Reprojection error', measured: '0.9 px', expected: '<= 0.5 px' },
+        { name: 'Measured frame rate', measured: '29 FPS', expected: '>= 30 FPS' },
+        { name: 'DRS line between the wickets', measured: 'invalid', expected: 'valid' }];
+    });
+    const ui = newUi();
+    const answer = ui.askBypass(view);
+    const text = document.querySelector('.lg-dialog').textContent;
+    assert(!TECH.test(text), 'technical wording on screen: ' + (text.match(TECH) || [])[0]);
+    document.querySelector('[data-action=bypass]').click();
+    await answer;
+    const confirm = ui.confirmBypass(view);
+    const text2 = document.querySelector('.lg-dialog').textContent;
+    assert(!TECH.test(text2), 'technical wording on screen: ' + (text2.match(TECH) || [])[0]);
+    document.querySelector('[data-action=back]').click();
+    await confirm;
+    ui.showProgress('Finding the stumps...', 10);
+    assert(!TECH.test(stage.querySelector('.lg-panel').textContent));
+    ui.showPass(passedView());
+    assert(!TECH.test(stage.querySelector('.lg-panel').textContent), stage.querySelector('.lg-panel').textContent);
+    ui.hideProgress();
   });
 
   // ---- run -----------------------------------------------------------------

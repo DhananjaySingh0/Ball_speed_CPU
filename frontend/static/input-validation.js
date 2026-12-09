@@ -15,13 +15,17 @@
  */
 (function (root, factory) {
   'use strict';
-  const exported = factory(root.LiveGate || (typeof require === 'function' ? require('./live-gate.js') : null));
+  const exported = factory(root.LiveGate || (typeof require === 'function' ? require('./live-gate.js') : null),
+    root.PlainText || (typeof require === 'function' ? require('./plain-language.js') : null));
   if (typeof module === 'object' && module.exports) module.exports = exported;
   root.InputValidation = exported;
-})(typeof self !== 'undefined' ? self : this, function (LiveGate) {
+})(typeof self !== 'undefined' ? self : this, function (LiveGate, PT) {
   'use strict';
 
   const { GateError } = LiveGate;
+
+  const NO_CONNECTION = 'We could not connect. Please check your internet connection and try again.';
+  const SOMETHING_WRONG = 'Something went wrong. Please try again.';
 
   // --------------------------------------------------------------------------
   // API
@@ -34,13 +38,13 @@
         try {
           res = await doFetch(`/api/video/validation/${encodeURIComponent(id)}`);
         } catch (e) {
-          throw new GateError('network', 'The server could not be reached.');
+          throw new GateError('network', NO_CONNECTION);
         }
         let body = null;
         try { body = await res.json(); } catch (_) { /* not JSON */ }
         if (!res.ok) {
           const detail = body && body.detail;
-          throw new GateError('http', typeof detail === 'string' ? detail : `The server answered ${res.status}.`,
+          throw new GateError('http', PT.problem(typeof detail === 'string' ? detail : '', SOMETHING_WRONG),
             { status: res.status });
         }
         return body;
@@ -53,13 +57,13 @@
             body: JSON.stringify({ video_path: videoPath })
           });
         } catch (e) {
-          throw new GateError('network', 'The server could not be reached.');
+          throw new GateError('network', NO_CONNECTION);
         }
         let body = null;
         try { body = await res.json(); } catch (_) { /* not JSON */ }
         if (!res.ok) {
           const detail = body && body.detail;
-          throw new GateError('http', typeof detail === 'string' ? detail : `The server answered ${res.status}.`,
+          throw new GateError('http', PT.problem(typeof detail === 'string' ? detail : '', SOMETHING_WRONG),
             { status: res.status });
         }
         return body;
@@ -104,21 +108,21 @@
           try {
             first = await api.start((first.video && first.video.file_path) || upload.file_path);
           } catch (e) {
-            return fail(`The setup validation could not be started: ${e && e.message ? e.message : 'unknown error'}`);
+            return fail(`We could not start checking your video. ${PT.problem(e && e.message, SOMETHING_WRONG)}`);
           }
           if (stale()) return { outcome: OUTCOME.CANCELLED };
         }
         if (!first || !first.id) {
           const why = first && first.error && first.error.message;
-          return fail(why || 'The setup validation could not be started for this video.');
+          return fail(PT.problem(why, 'We could not check this video. Please try uploading it again.'));
         }
         let view = first;
         const startedAt = Date.now();
         let failures = 0;
-        ui.showProgress({ fileName, stage: 'Starting the setup validation', pct: 0, state: view.state });
+        ui.showProgress({ fileName, stage: 'Getting started...', pct: 0, state: view.state });
         while (!view.complete) {
           if (Date.now() - startedAt > options.maxWaitMs) {
-            return fail('The setup validation took too long to finish.');
+            return fail('Checking your video is taking too long. Please try uploading it again.');
           }
           await sleep(options.pollIntervalMs);
           if (stale()) return { outcome: OUTCOME.CANCELLED };
@@ -129,20 +133,21 @@
             if (stale()) return { outcome: OUTCOME.CANCELLED };
             failures += 1;
             if ((e && e.status === 404) || failures >= options.maxPollFailures) {
-              return fail(`The setup validation result could not be read: ${e && e.message ? e.message : 'unknown error'}`);
+              return fail(`We could not get the result of the check. ${PT.problem(e && e.message, SOMETHING_WRONG)}`);
             }
             continue;
           }
           if (stale()) return { outcome: OUTCOME.CANCELLED };
           if (!view.complete) {
             const v = view.validation || {};
-            ui.showProgress({ fileName, state: view.state, stage: v.stage || (view.state === 'QUEUED'
-              ? 'Waiting for another setup validation to finish' : 'Validating'), pct: v.progress_pct || 0 });
+            ui.showProgress({ fileName, state: view.state, stage: view.state === 'QUEUED'
+              ? 'Waiting for another check to finish...' : PT.stage(v.stage, 'Checking your video...'),
+              pct: v.progress_pct || 0 });
           }
         }
         if (stale()) return { outcome: OUTCOME.CANCELLED };
         if (view.state === 'ERROR' || !view.validation) {
-          const message = (view.error && view.error.message) || 'The setup validation could not be completed.';
+          const message = PT.problem(view.error && view.error.message, 'We could not finish checking this video.');
           return fail(message, view);
         }
         ui.showReport(view);
@@ -176,12 +181,12 @@
     if (!failed.length) return null;
     const box = h(doc, 'div', 'iv-failed');
     box.append(h(doc, 'div', 'iv-failed-title',
-      `${failed.length} failed ${failed.length === 1 ? 'check' : 'checks'}`));
+      `${failed.length} ${failed.length === 1 ? 'check needs' : 'checks need'} attention`));
     const list = h(doc, 'ul', 'lg-failed-list');
     failed.forEach((c) => {
       const li = h(doc, 'li');
       li.dataset.check = c.key;
-      li.append(h(doc, 'strong', '', c.label), h(doc, 'span', '', `: ${c.reason}`));
+      li.append(h(doc, 'strong', '', PT.checkName(c.key, c.label)), h(doc, 'span', '', `: ${PT.checkReason(c)}`));
       list.append(li);
     });
     box.append(list);
@@ -200,7 +205,7 @@
     function applyCollapsed() {
       body.hidden = collapsed;
       if (toggle) {
-        toggle.textContent = collapsed ? 'Show report' : 'Hide report';
+        toggle.textContent = collapsed ? 'Show results' : 'Hide results';
         toggle.setAttribute('aria-expanded', String(!collapsed));
       }
     }
@@ -221,23 +226,23 @@
       const minimum = fps.minimum_fps || 35;
       const content = h(doc, 'div');
       content.append(h(doc, 'p', 'lg-lead', known
-        ? `The video frame rate is below ${minimum} FPS. The video quality is too low and may affect ball detection, ` +
-          'tracking, and speed calculation accuracy.'
-        : 'The frame rate of this video could not be detected. Its quality cannot be judged and may affect ball ' +
-          'detection, tracking, and speed calculation accuracy.'));
+        ? `This video is not smooth enough. It records fewer than ${minimum} pictures every second. ` +
+          'A choppy video can make it harder to follow the ball, so the speed may be less accurate.'
+        : 'We could not tell how smooth this video is. A choppy video can make it harder to follow the ball, ' +
+          'so the speed may be less accurate.'));
       const rows = h(doc, 'dl', 'iv-fps');
-      [['Detected FPS', known ? String(fps.detected_fps) : 'Not available'],
-       ['Minimum recommended FPS', String(minimum)]].forEach(([k, v]) => {
+      [['Your video (pictures per second)', known ? String(fps.detected_fps) : 'Not available'],
+       ['Recommended (pictures per second)', `at least ${minimum}`]].forEach(([k, v]) => {
         const row = h(doc, 'div', 'iv-fps-row');
         row.append(h(doc, 'dt', '', k), h(doc, 'dd', '', v));
         rows.append(row);
       });
       content.append(rows,
-        h(doc, 'p', 'lg-warning', 'Speed measurement accuracy may be affected. Continue still runs the full setup ' +
-          'validation; it is not an approval of the video.'));
+        h(doc, 'p', 'lg-warning', 'Your speed result may be less accurate. If you continue, we will still check your ' +
+          'camera setup first. Continuing does not mean the video is approved.'));
       dialog = LiveGate.openDialog(doc, {
         title: 'Low Video Quality', tone: 'fail', content, escapeId: 'cancel', focusId: 'cancel',
-        actions: [{ id: 'cancel', label: 'Cancel', kind: 'secondary' }, { id: 'continue', label: 'Continue', kind: 'primary' }]
+        actions: [{ id: 'cancel', label: 'Cancel', kind: 'secondary' }, { id: 'continue', label: 'Continue Anyway', kind: 'primary' }]
       });
       const mine = dialog;
       return mine.promise.then((id) => { if (dialog === mine) dialog = null; return id === 'continue' ? 'continue' : 'cancel'; });
@@ -254,7 +259,7 @@
         row.setAttribute('role', 'status');
         row.append(h(doc, 'span', 'spinner-icon'),
           h(doc, 'span', 'iv-running-text',
-            `${state === 'QUEUED' ? 'Setup validation queued' : 'Validating the camera setup'}: ${stage}${pct ? ` (${Math.round(pct)}%)` : ''}`));
+            `${state === 'QUEUED' ? 'Please wait' : 'Checking your camera setup'}: ${stage}${pct ? ` (${Math.round(pct)}%)` : ''}`));
         body.append(row);
       },
       showReport(view) {
@@ -274,10 +279,10 @@
         applyCollapsed();
         const box = h(doc, 'div', 'iv-error');
         box.setAttribute('role', 'alert');
-        box.append(h(doc, 'div', 'iv-error-title', 'Setup validation could not be completed'),
+        box.append(h(doc, 'div', 'iv-error-title', 'We could not check this video'),
           h(doc, 'div', 'iv-error-text', message),
           h(doc, 'div', 'iv-error-note',
-            'The camera setup of this video was not verified. The speed analysis is separate and continues.'));
+            'We could not confirm that your camera setup was right. Your speed result is worked out separately and will still appear.'));
         body.append(box);
       },
       clear() {

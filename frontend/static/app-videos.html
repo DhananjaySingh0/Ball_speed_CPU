@@ -51,7 +51,7 @@
 <header>
   <div class="wrap">
     <h1>📱 App Videos</h1>
-    <a href="/">&larr; Speed analyzer</a>
+    <a href="/">&larr; Back to the speed checker</a>
   </div>
 </header>
 
@@ -65,7 +65,7 @@
   <section id="content" hidden>
     <div class="stats" id="stats"></div>
     <div class="tools">
-      <input type="search" id="search" placeholder="Search player name, ID or city">
+      <input type="search" id="search" placeholder="Search by player name, number or city">
       <button type="button" id="refresh">Refresh</button>
     </div>
     <div id="list"></div>
@@ -74,6 +74,7 @@
   <div id="message" class="note error" role="status"></div>
 </main>
 
+<script src="/static/plain-language.js"></script>
 <script>
 (function () {
   const PAGE_SIZE = 12;
@@ -93,7 +94,7 @@
 
   function videoCard(v) {
     const card = el('div', 'video');
-    const sources = [['Original', v.input_url], ['Result', v.output_url]].filter(s => s[1]);
+    const sources = [['Your video', v.input_url], ['Video with speed', v.output_url]].filter(s => s[1]);
     if (sources.length) {
       const player = el('video');
       player.controls = true;
@@ -102,7 +103,7 @@
       player.src = sources[0][1] + '#t=0.5';   // shows a frame as the thumbnail
       const tabs = el('div', 'tabs');
       sources.forEach(([label, url], i) => {
-        const tab = el('button', '', label + ' video');
+        const tab = el('button', '', label);
         tab.type = 'button';
         tab.setAttribute('aria-pressed', String(i === 0));
         tab.onclick = () => {
@@ -122,14 +123,16 @@
     if (typeof v.speed_kmh === 'number') {
       speed.append(v.speed_kmh.toFixed(1) + ' ', el('small', '', 'km/h'));
     } else {
-      speed.append(el('small', '', v.status === 'PROCESSING' ? 'Calculating speed…' : 'No speed'));
+      speed.append(el('small', '', v.status === 'PROCESSING' ? 'Working out the speed…' : 'No speed available'));
     }
     const badges = el('div');
-    badges.append(el('span', 'badge' + (v.status === 'COMPLETED' ? ' ok' : ''), v.status || ''));
-    if (v.speed_type) badges.append(el('span', 'badge', v.speed_type));
+    const statusWords = { COMPLETED: 'Done', PROCESSING: 'Working on it', QUEUED: 'Waiting', FAILED: 'Could not be checked' };
+    const typeWords = { MEASURED: 'Measured', ESTIMATED: 'Estimated' };
+    if (statusWords[v.status]) badges.append(el('span', 'badge' + (v.status === 'COMPLETED' ? ' ok' : ''), statusWords[v.status]));
+    if (typeWords[v.speed_type]) badges.append(el('span', 'badge', typeWords[v.speed_type]));
     info.append(speed, badges);
-    if (v.placeholder) info.append(el('div', 'warn', '⚠ Ball not detected: this speed is a placeholder, not a measurement.'));
-    if (v.message && !v.placeholder) info.append(el('div', 'muted', v.message));
+    if (v.placeholder) info.append(el('div', 'warn', '⚠ We could not see the ball clearly, so this speed is only a guess and not a real measurement.'));
+    if (v.message && !v.placeholder) info.append(el('div', 'muted', PlainText.speedNote(v.message)));
     if (v.uploaded_at) info.append(el('div', 'muted', new Date(v.uploaded_at).toLocaleString()));
     card.append(info);
     return card;
@@ -174,15 +177,15 @@
     players.forEach((p, i) => list.append(group('p' + p.player_id,
       (p.name || 'P').trim().charAt(0).toUpperCase(),
       p.name || 'Player',
-      ['ID ' + p.player_id, p.city].filter(Boolean).join(' • '),
+      ['Number ' + p.player_id, p.city].filter(Boolean).join(' • '),
       p.videos, i === 0)));
     if (!query && data.legacy.length) {
-      list.append(group('legacy', '?', 'Older app uploads', 'Player ID was not sent with these', data.legacy, !data.players.length));
+      list.append(group('legacy', '?', 'Older app uploads', 'These were sent without a player number', data.legacy, !data.players.length));
     }
-    if (!list.children.length) list.append(el('div', 'note', query ? 'No player matches.' : 'No videos yet.'));
+    if (!list.children.length) list.append(el('div', 'note', query ? 'No players found.' : 'No videos yet.'));
 
     const count = data.players.reduce((n, p) => n + p.videos.length, 0);
-    $('stats').replaceChildren(...[[data.players.length, 'Players'], [count, 'Videos with player ID'], [data.legacy.length, 'Older uploads']].map(([n, label]) => {
+    $('stats').replaceChildren(...[[data.players.length, 'Players'], [count, 'Videos with a player number'], [data.legacy.length, 'Older uploads']].map(([n, label]) => {
       const box = el('div', 'stat');
       box.append(el('b', '', String(n)), el('span', '', label));
       return box;
@@ -201,7 +204,7 @@
           $('content').hidden = true;
           $('login').hidden = false;
         }
-        throw new Error(body.message || 'Request failed');
+        throw new Error(PlainText.problem(body.message, 'We could not load the videos. Please try again.'));
       }
       data = body;
       try { sessionStorage.setItem('appAdminPassword', password); } catch (e) {}
@@ -209,7 +212,7 @@
       $('content').hidden = false;
       render();
     } catch (error) {
-      $('message').textContent = error.message;
+      $('message').textContent = PlainText.problem(error && error.message, 'We could not load the videos. Please try again.');
     } finally {
       $('refresh').textContent = 'Refresh';
     }

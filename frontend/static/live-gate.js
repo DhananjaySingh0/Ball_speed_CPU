@@ -15,10 +15,10 @@
  */
 (function (root, factory) {
   'use strict';
-  const exported = factory();
+  const exported = factory(root.PlainText || (typeof require === 'function' ? require('./plain-language.js') : null));
   if (typeof module === 'object' && module.exports) module.exports = exported;
   root.LiveGate = exported;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (PT) {
   'use strict';
 
   // --------------------------------------------------------------------------
@@ -43,34 +43,34 @@
 
   /** What the person is told when a step of starting live fails. `phase` is 'setup' (setup clip) or 'live'. */
   function describeError(stage, err, phase) {
-    const detail = (err && err.message) || 'unknown error';
+    const detail = PT.problem(err && err.message, 'Something went wrong. Please try again.');
     const name = (err && err.name) || '';
     if (stage === 'camera') {
-      let reason = detail;
+      let reason = PT.problem(err && err.message, 'Please check that your camera is connected and allowed, then try again.');
       if (name === 'NotAllowedError' || name === 'SecurityError') {
-        reason = 'Camera access was denied. Allow camera access for this site in the browser, then try again.';
+        reason = 'Camera access was blocked. Please allow camera access for this website in your browser, then try again.';
       } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        reason = 'No camera was found. Connect a camera and try again.';
+        reason = 'No camera was found. Please connect a camera and try again.';
       } else if (name === 'NotReadableError' || name === 'TrackStartError') {
-        reason = 'The camera could not be read. Another application may be using it.';
+        reason = 'The camera could not be used. Another app may be using it. Close other apps that use the camera, then try again.';
       } else if (name === 'OverconstrainedError') {
-        reason = 'The selected camera does not support the required video mode (at least 1280x720 at 30 FPS).';
+        reason = 'This camera is not good enough. It needs a picture size of at least 1280 x 720 and 30 frames per second.';
       }
       return phase === 'live'
-        ? `Setup validation was completed, but the live camera could not be started. ${reason}`
-        : `The camera could not be opened for the setup check, so live was not started. ${reason}`;
+        ? `Your camera setup was fine, but the live camera could not start. ${reason}`
+        : `We could not open your camera for the setup check, so Live was not started. ${reason}`;
     }
     if (stage === 'session') {
       return err && err.status === 409
-        ? 'A live session is already starting or running. Stop it first, then try again.'
-        : `Live could not be started: ${detail}`;
+        ? 'Live is already starting or running. Please stop it first, then try again.'
+        : `Live could not be started. ${detail}`;
     }
     if (stage === 'validation') {
-      return `Camera setup validation could not be completed, so live was not started. ${detail}`;
+      return `The camera setup check could not be finished, so Live was not started. ${detail}`;
     }
-    if (stage === 'bypass') return `The bypass was not applied, so live was not started. ${detail}`;
-    if (stage === 'activate') return `The server did not start the live session. ${detail}`;
-    if (stage === 'websocket') return `The live connection to the server failed. ${detail}`;
+    if (stage === 'bypass') return `Live was not started. ${detail}`;
+    if (stage === 'activate') return `Live could not be started. ${detail}`;
+    if (stage === 'websocket') return 'The live connection could not be made. Please check your internet and try again.';
     return detail;
   }
 
@@ -86,12 +86,12 @@
       try {
         res = await fetchFn(root + path, options);
       } catch (e) {
-        throw new GateError('network', 'The server could not be reached.', { cause: e });
+        throw new GateError('network', 'We could not connect. Please check your internet connection and try again.', { cause: e });
       }
       let body = null;
       try { body = await res.json(); } catch (_) { /* no JSON body */ }
       if (!res.ok) {
-        throw new GateError('http', detailOf(body) || `The server answered with status ${res.status}.`,
+        throw new GateError('http', detailOf(body) || 'Something went wrong. Please try again.',
           { status: res.status, body });
       }
       return body;
@@ -179,9 +179,9 @@
         }
         if (view.state !== 'VALIDATING' && view.state !== 'AWAITING_CLIP') return view;
         const v = view.validation;
-        ui.showProgress(v && v.stage ? v.stage : 'Validating the camera setup...', v ? v.progress_pct : 0);
+        ui.showProgress(PT.stage(v && v.stage, 'Checking your camera setup...'), v ? v.progress_pct : 0);
         if (Date.now() - startedAt > options.maxWaitMs) {
-          throw new GateError('timeout', 'Setup validation took too long.');
+          throw new GateError('timeout', 'The camera setup check is taking too long. Please try again.');
         }
         await sleep(options.pollIntervalMs);
       }
@@ -226,7 +226,7 @@
       // 1. a short clip from the camera, for the existing setup validation
       const total = (session.setup_clip && session.setup_clip.record_seconds) || 8;
       const recordingText = (elapsed) =>
-        `Recording the setup clip: ${Math.min(total, Math.ceil(elapsed))} / ${Math.round(total)} s. ` +
+        `Recording your test video: ${Math.min(total, Math.ceil(elapsed))} of ${Math.round(total)} seconds. ` +
         'Keep the camera still and the whole pitch in view.';
       ui.showProgress(recordingText(0), 0);
       let clip;
@@ -239,7 +239,7 @@
       if (aborted) return cancelled();
 
       // 2. the existing validation runs on it
-      ui.showProgress('Uploading the setup clip...', null);
+      ui.showProgress('Sending your test video...', null);
       try {
         await api.uploadClip(sessionId, clip);
       } catch (e) {
@@ -273,7 +273,7 @@
           break;
         }
       } else {                                                 // ERROR / CANCELLED / ENDED: never authorised
-        const message = (view.error && view.error.message) || `The session ended unexpectedly (${view.state}).`;
+        const message = PT.problem(view.error && view.error.message, 'The camera setup check stopped unexpectedly. Please try again.');
         return failed('validation', new GateError('state', message));
       }
 
@@ -349,25 +349,26 @@
     const head = h(doc, 'div', 'lg-check-head');
     const mark = h(doc, 'span', 'lg-mark', pass ? '✓' : '✕');
     mark.setAttribute('aria-hidden', 'true');
-    head.append(mark, h(doc, 'span', 'lg-name', check.label), h(doc, 'span', 'lg-state', pass ? 'PASS' : 'FAIL'));
-    li.append(head, h(doc, 'div', 'lg-reason', pass ? check.reason : `Failed: ${check.reason}`));
+    head.append(mark, h(doc, 'span', 'lg-name', PT.checkName(check.key, check.label)),
+      h(doc, 'span', 'lg-state', PT.statusWord(check.status)));
+    li.append(head, h(doc, 'div', 'lg-reason', PT.checkReason(check)));
 
     const rows = check.measurements || [];
     if (rows.length) {
       const details = h(doc, 'details', 'lg-measure');
       if (!pass) details.open = true;
-      details.append(h(doc, 'summary', '', 'Measured vs expected'));
+      details.append(h(doc, 'summary', '', 'What we measured'));
       const table = h(doc, 'table');
       const thead = h(doc, 'thead');
       const headRow = h(doc, 'tr');
-      ['Measurement', 'Measured', 'Expected'].forEach((t) => headRow.append(h(doc, 'th', '', t)));
+      ['What', 'We measured', 'We need'].forEach((t) => headRow.append(h(doc, 'th', '', t)));
       thead.append(headRow);
       table.append(thead);
       const body = h(doc, 'tbody');
       rows.forEach((r) => {
         const tr = h(doc, 'tr');
-        tr.append(h(doc, 'td', '', r.name), h(doc, 'td', 'lg-measured', r.measured),
-          h(doc, 'td', 'lg-expected', r.expected || '-'));
+        tr.append(h(doc, 'td', '', PT.measureName(r.name)), h(doc, 'td', 'lg-measured', PT.measureValue(r.measured)),
+          h(doc, 'td', 'lg-expected', PT.measureValue(r.expected || '-')));
         body.append(tr);
       });
       table.append(body);
@@ -383,14 +384,14 @@
     const rootEl = h(doc, 'div', 'lg-report');
     const summary = h(doc, 'div', 'lg-summary');
     summary.append(
-      h(doc, 'span', `lg-overall ${v.status === 'PASS' ? 'pass' : 'fail'}`, `OVERALL: ${v.status || 'UNKNOWN'}`),
-      h(doc, 'span', 'lg-counts', `${v.passed_checks} of ${v.total_checks} checks passed, ${v.failed_checks} failed`),
-      h(doc, 'span', 'lg-time', v.timestamp ? `Validated ${formatTime(v.timestamp)}` : ''));
+      h(doc, 'span', `lg-overall ${v.status === 'PASS' ? 'pass' : 'fail'}`, PT.overallWord(v.status)),
+      h(doc, 'span', 'lg-counts', `${v.passed_checks} of ${v.total_checks} checks passed, ${v.failed_checks} need attention`),
+      h(doc, 'span', 'lg-time', v.timestamp ? `Checked ${formatTime(v.timestamp)}` : ''));
     const list = h(doc, 'ul', 'lg-checks');
     (v.checks || []).forEach((check) => list.append(renderCheck(doc, check)));
     rootEl.append(summary, list);
     if (v.preview_image) {
-      const link = h(doc, 'a', 'lg-preview-link', 'View the diagnostic image');
+      const link = h(doc, 'a', 'lg-preview-link', 'See the picture we checked');
       link.href = v.preview_image;
       link.target = '_blank';
       link.rel = 'noopener';
@@ -497,38 +498,39 @@
       return dialog.promise.then((id) => { if (current === dialog) current = null; return id; });
     }
 
-    const failedNames = (view) => view.validation.checks.filter((c) => c.status !== 'PASS').map((c) => c.label);
+    const failedNames = (view) => view.validation.checks.filter((c) => c.status !== 'PASS')
+      .map((c) => PT.checkName(c.key, c.label));
 
     return {
       setBusy(busy) {
         if (!startButton) return;
         startButton.disabled = busy;
-        startButton.textContent = busy ? 'Validating setup...' : startLabel;
+        startButton.textContent = busy ? 'Checking your setup...' : startLabel;
       },
       showProgress(text, pct) {
-        setPanel('Camera setup validation', text, pct);
+        setPanel('Checking your camera setup', text, pct);
       },
       hideProgress() {
         if (panel) panel.hidden = true;
       },
       showPass(view) {
         const t = view.validation && view.validation.timestamp;
-        setPanel('Setup validation: PASS', `All ${view.validation.total_checks} checks passed` +
+        setPanel('Camera setup is good', `All ${view.validation.total_checks} checks passed` +
           (t ? ` (${formatTime(t)}). Starting the live camera...` : '. Starting the live camera...'), null, 'pass');
       },
       askBypass(view) {
         if (panel) panel.hidden = true;
         const content = h(doc, 'div');
         content.append(
-          h(doc, 'p', 'lg-lead', 'Live was not started because the camera setup validation did not pass. ' +
-            'Review the report below.'),
+          h(doc, 'p', 'lg-lead', 'Live was not started because your camera setup needs attention. ' +
+            'Please read the results below.'),
           renderReport(doc, view),
-          h(doc, 'p', 'lg-warning', 'Bypass Checks starts live anyway. The failed results are not changed and stay ' +
-            'on record, and the speed quality checks still apply to every delivery.'));
+          h(doc, 'p', 'lg-warning', 'You can start Live anyway. The problems above will not go away, and speed results may be ' +
+            'less accurate. We will keep a note of them.'));
         return ask({
-          title: 'Camera setup validation failed', tone: 'fail', content, escapeId: 'cancel', focusId: 'cancel',
+          title: 'Camera Setup Needs Attention', tone: 'fail', content, escapeId: 'cancel', focusId: 'cancel',
           actions: [{ id: 'cancel', label: 'Cancel', kind: 'secondary' },
-                    { id: 'bypass', label: 'Bypass Checks', kind: 'bypass' }]
+                    { id: 'bypass', label: 'Start Anyway', kind: 'bypass' }]
         }).then((id) => (id === 'bypass' ? 'bypass' : 'cancel'));
       },
       confirmBypass(view) {
@@ -537,19 +539,19 @@
         const list = h(doc, 'ul', 'lg-failed-list');
         names.forEach((n) => list.append(h(doc, 'li', '', n)));
         content.append(
-          h(doc, 'p', 'lg-lead', `${names.length} setup check${names.length === 1 ? '' : 's'} failed:`), list,
-          h(doc, 'p', 'lg-warning', 'If you continue, live starts without these checks. Speed measurements from this ' +
-            'setup may be inaccurate or reported as NOT MEASURED. The failed results are kept for auditing.'));
+          h(doc, 'p', 'lg-lead', `${names.length} check${names.length === 1 ? '' : 's'} did not pass:`), list,
+          h(doc, 'p', 'lg-warning', 'If you continue, Live starts without fixing these. Speed results from this setup ' +
+            'may be less accurate, or a speed may not be shown at all. We will keep a note of the problems.'));
         return ask({
-          title: 'Bypass the failed checks?', tone: 'fail', content, escapeId: 'back', focusId: 'back',
+          title: 'Start Live anyway?', tone: 'fail', content, escapeId: 'back', focusId: 'back',
           actions: [{ id: 'back', label: 'Go back', kind: 'secondary' },
-                    { id: 'confirm', label: 'Yes, bypass and start live', kind: 'bypass' }]
+                    { id: 'confirm', label: 'Yes, start anyway', kind: 'bypass' }]
         }).then((id) => id === 'confirm');
       },
       showError(info) {
         const content = h(doc, 'p', 'lg-lead', info.message);
         ask({ title: 'Live was not started', tone: 'fail', content, escapeId: 'close', focusId: 'close',
-              actions: [{ id: 'close', label: 'Close', kind: 'secondary' }] });
+              actions: [{ id: 'close', label: 'OK', kind: 'secondary' }] });
       },
       showLive(view) {
         if (!opts.setupBadge) return;
@@ -558,11 +560,11 @@
         opts.setupBadge.style.display = 'flex';
         opts.setupBadge.className = `hud-badge ${bypassed ? 'warning' : 'success'}`;
         if (opts.setupBadgeText) {
-          opts.setupBadgeText.textContent = bypassed ? `BYPASSED (${failed} failed)` : 'PASS';
+          opts.setupBadgeText.textContent = bypassed ? `NEEDS ATTENTION (${failed})` : 'GOOD';
         }
         opts.setupBadge.title = bypassed
-          ? `Live was started with ${failed} failed setup check(s) bypassed: ` + failedNames(view).join(', ')
-          : 'Camera setup validation passed';
+          ? `Live was started even though ${failed} camera check${failed === 1 ? '' : 's'} did not pass: ` + failedNames(view).join(', ')
+          : 'Your camera setup passed every check';
       },
       hideLive() {
         if (opts.setupBadge) opts.setupBadge.style.display = 'none';
