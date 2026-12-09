@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(CURRENT_DIR)
@@ -87,6 +88,27 @@ except ImportError:
 
 app.include_router(setup_validation_router)
 
+# Live Camera sessions (/api/live/session): camera setup validation must pass, or be explicitly bypassed,
+# before a live session can use /ws/live, /api/live/process_frame or /api/camera/connect
+try:
+    from .live_session_api import router as live_session_router, sessions as live_sessions
+    from .live_session import SessionError
+except ImportError:
+    from live_session_api import router as live_session_router, sessions as live_sessions
+    from live_session import SessionError
+
+app.include_router(live_session_router)
+
+# Input Video: every upload is validated automatically (backend/input_video_validation.py); the report is read here
+try:
+    from .input_video_validation_api import router as input_validation_router, validations as input_validations
+    from .input_video_validation import fps_check
+except ImportError:
+    from input_video_validation_api import router as input_validation_router, validations as input_validations
+    from input_video_validation import fps_check
+
+app.include_router(input_validation_router)
+
 
 @app.middleware("http")
 async def video_paths_only(request, call_next):
@@ -111,6 +133,24 @@ def health_check():
 engine = DRSCalibrationEngine()
 video_service = VideoService(upload_dir=WEBSITE_INPUT_DIR, output_dir=WEBSITE_OUTPUT_DIR, engine=engine)
 live_service = LiveCameraService(engine=engine)
+
+
+def _release_live_camera() -> None:
+    """A live session ended: release a server-side camera that was connected under it."""
+    if live_service.is_running:
+        live_service.stop_camera()
+
+
+live_sessions.on_activate = live_service.reset_session_state
+live_sessions.on_end = _release_live_camera
+
+
+def _require_live_session(session_id: Optional[str]) -> None:
+    """403 unless `session_id` is an ACTIVE live session (validated, or bypass confirmed, then started)."""
+    try:
+        live_sessions.require_active(session_id)
+    except SessionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
 def _website_input_dirs() -> List[str]:
@@ -253,8 +293,9 @@ def list_cameras():
 
 
 @app.post("/api/camera/connect")
-def connect_camera(req: CameraConnectRequest):
-    """Connects to a specific camera device."""
+def connect_camera(req: CameraConnectRequest, session_id: Optional[str] = Query(None)):
+    """Connects to a specific camera device. Needs an ACTIVE live session (see /api/live/session)."""
+    _require_live_session(session_id)
     ok = live_service.start_camera(
         device_index=req.device_index,
         width=req.width,
@@ -295,8 +336,9 @@ def get_camera_status():
 
 
 @app.post("/api/live/process_frame")
-def process_live_frame_base64(req: Base64FrameRequest):
-    """Processes a base64 encoded frame from live camera client."""
+def process_live_frame_base64(req: Base64FrameRequest, session_id: Optional[str] = Query(None)):
+    """Processes a base64 encoded frame from live camera client. Needs an ACTIVE live session."""
+    _require_live_session(session_id)
     try:
         raw_b64 = req.image_base64
         if "," in raw_b64:
@@ -518,8 +560,24 @@ def upload_video_file(file: UploadFile = File(...), player_id: Optional[str] = F
     pid = website_player_id(player_id)
     if pid is None:
         raise HTTPException(status_code=400, detail=_BAD_PLAYER_ID)
-    res = video_service.save_uploaded_file_stream(file, pid)
-    return {**res, "player_id": pid}
+    try:
+        res = video_service.save_uploaded_file_stream(file, pid)
+    except (ValueError, FileNotFoundError):              # not a readable video: nothing is kept or analysed
+        raise HTTPException(status_code=400, detail="The uploaded file is not a readable video. It may be corrupted "
+                                                    "or in an unsupported format.")
+    # Setup validation of every uploaded video: started here by the backend, whatever the client does next. The upload
+    # itself never fails because of it; a validation that cannot run is reported through the validation record.
+    # An upload below the recommended frame rate waits for the user's decision first (Cancel or Continue); Continue then
+    # starts this same validation (POST /api/video/validation).
+    fps = fps_check(res.get("metadata") or {})
+    try:
+        validation = (input_validations.hold(res["file_path"]) if fps["warn"]
+                      else input_validations.begin(res["file_path"]))
+    except Exception as exc:
+        logger.exception("Setup validation of the uploaded video could not be started")
+        validation = {"id": None, "state": "ERROR", "complete": True, "passed": None,
+                      "error": {"message": f"The setup validation could not be started: {exc}"}}
+    return {**res, "player_id": pid, "fps_check": fps, "validation": validation}
 
 
 @app.get("/api/video/metadata")
@@ -748,23 +806,46 @@ def download_task_debug_artifact(task_id: str, artifact_name: str):
 # -----------------------------------------------------------------------------
 # WebSocket for Live Camera Streaming & Speed Dashboard
 # -----------------------------------------------------------------------------
+# Close codes the client can act on (the 4000 range is reserved for applications)
+WS_NOT_AUTHORIZED = 4403     # no ACTIVE live session: setup validation passed or bypass confirmed, then activated
+WS_ALREADY_CONNECTED = 4409  # this live session already has a connection
+WS_SESSION_ENDED = 4410      # the live session ended while connected
+
+
 @app.websocket("/ws/live")
-async def websocket_live_camera(websocket: WebSocket):
+async def websocket_live_camera(websocket: WebSocket, session_id: Optional[str] = Query(None)):
     """
     High-speed WebSocket connection for real-time live camera frame streaming.
     Receives JPEG/WebP frames, returns detected wickets, DRS line, and telemetry.
+    Only an ACTIVE live session (?session_id=...) may use it: see /api/live/session.
     """
     await websocket.accept()
+    try:
+        live_sessions.attach_websocket(session_id)
+    except SessionError as exc:
+        logger.warning("Live Camera WebSocket refused: %s", exc.message)
+        await websocket.close(code=WS_ALREADY_CONNECTED if exc.status_code == 409 else WS_NOT_AUTHORIZED,
+                              reason=exc.message[:120])
+        return
     logger.info("Live Camera WebSocket connected.")
     try:
+        # tells the client it was accepted for this session (a refusal is a close with 44xx, never this message)
+        await websocket.send_json({"type": "connected", "session_id": session_id})
         while True:
             message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                logger.info("Live Camera WebSocket disconnected.")
+                break
+            if not live_sessions.is_active(session_id):
+                await websocket.close(code=WS_SESSION_ENDED, reason="The live session has ended.")
+                break
             if "bytes" in message and message["bytes"]:
                 # Binary frame payload
                 nparr = np.frombuffer(message["bytes"], np.uint8)
                 frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
                 if frame is not None:
-                    telemetry = live_service.process_live_frame(frame)
+                    # off the event loop: stump detection must not stall the rest of the API
+                    telemetry = await run_in_threadpool(live_service.process_live_frame, frame)
                     await websocket.send_json({
                         "type": "telemetry",
                         "data": telemetry
@@ -782,7 +863,7 @@ async def websocket_live_camera(websocket: WebSocket):
                     nparr = np.frombuffer(img_bytes, np.uint8)
                     frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
                     if frame is not None:
-                        telemetry = live_service.process_live_frame(frame)
+                        telemetry = await run_in_threadpool(live_service.process_live_frame, frame)
                         await websocket.send_json({
                             "type": "telemetry",
                             "data": telemetry
@@ -807,6 +888,8 @@ async def websocket_live_camera(websocket: WebSocket):
         logger.info("Live Camera WebSocket disconnected.")
     except Exception as e:
         logger.error(f"Live Camera WebSocket error: {e}")
+    finally:
+        live_sessions.detach_websocket(session_id)
 
 
 # -----------------------------------------------------------------------------

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>input-validation.js tests</title>
+  <link rel="stylesheet" href="../../frontend/static/style.css">
+  <link rel="stylesheet" href="../../frontend/static/live-gate.css">
+  <link rel="stylesheet" href="../../frontend/static/input-validation.css">
+  <style>
+    body { font: 13px/1.5 monospace; padding: 12px; }
+    #results { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h3>input-validation.js tests</h3>
+  <section id="card" class="iv-card" style="display: none;">
+    <div class="iv-head">
+      <h3 class="iv-title">SETUP VALIDATION REPORT</h3>
+      <span id="file" class="iv-file"></span>
+      <button id="toggle" class="iv-toggle" type="button">Hide report</button>
+    </div>
+    <div id="body"></div>
+  </section>
+  <pre id="results"></pre>
+  <script src="../../frontend/static/live-gate.js"></script>
+  <script src="../../frontend/static/input-validation.js"></script>
+  <script src="input_validation.test.js"></script>
+</body>
+</html>

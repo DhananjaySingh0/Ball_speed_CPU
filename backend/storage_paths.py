@@ -27,6 +27,8 @@ JOBS_DIR = os.path.join(STORAGE_DIR, "app_jobs")
 TASKS_DIR = os.path.join(STORAGE_DIR, "tasks")
 CALIBRATION_DIR = os.path.join(STORAGE_DIR, "calibration")
 SETUP_VALIDATION_DIR = os.path.join(STORAGE_DIR, "setup_validation")
+LIVE_SESSIONS_DIR = os.path.join(STORAGE_DIR, "live_sessions")      # audit record of every live start
+INPUT_VALIDATIONS_DIR = os.path.join(STORAGE_DIR, "input_validations")   # upload -> setup validation record
 
 # Earlier layout: still read (old videos and results), never used for new uploads
 LEGACY_UPLOADS_DIR = os.path.join(STORAGE_DIR, "uploads")

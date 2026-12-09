@@ -60,6 +60,29 @@ class LiveCameraService:
 
         self._lock = threading.Lock()
 
+    def reset_session_state(self) -> None:
+        """
+        Called when a new live session becomes active. Clears the runtime state that was measured during an
+        earlier session (drift, the calibration it found, tracked ball positions, the last speed), so nothing
+        from a previous camera position is carried into this one, and a calibration is never assumed.
+        It does not touch the engine, the models, or any calibration parameter or threshold.
+        """
+        with self._lock:
+            self._prev_gray = None
+            self.camera_drift_px = 0.0
+            self.is_camera_stable = True
+            self.camera_model = None
+            self.active_drs_line = None
+            self.is_calibrated = False
+            self.calibration_confidence = 0.0
+            self.tracked_ball_positions = []
+            self.release_speed_kmh = None
+            self.current_speed_kmh = None
+            self.c1_c2_speed_kmh = None
+            self.speed_uncertainty_kmh = 0.0
+            self.measurement_status = "NOT_MEASURED"
+            self.rejection_reason = "Awaiting bowling delivery"
+
     @staticmethod
     def list_available_cameras(max_probe: int = 4) -> List[Dict[str, Any]]:
         """

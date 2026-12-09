@@ -6,6 +6,8 @@
   <title>Cricket Bowling Speed Analyzer | Simplified Speed Detection</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/setup-validation.css">
+  <link rel="stylesheet" href="/static/live-gate.css">
+  <link rel="stylesheet" href="/static/input-validation.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%23ef4444'/><path d='M30 15 Q50 50 30 85 M70 15 Q50 50 70 85' stroke='white' stroke-width='4' fill='none'/></svg>">
 </head>
 <body>
@@ -152,6 +154,16 @@
         <div class="progress-track">
           <div id="progressFill" class="progress-fill"></div>
         </div>
+      </section>
+
+      <!-- Setup validation report of the uploaded video: runs automatically on every upload -->
+      <section id="inputValidationCard" class="iv-card" style="display: none;" aria-label="Setup validation report">
+        <div class="iv-head">
+          <h3 class="iv-title">SETUP VALIDATION REPORT</h3>
+          <span id="ivFile" class="iv-file"></span>
+          <button id="ivToggle" class="iv-toggle" type="button" aria-controls="ivBody" aria-expanded="true">Hide report</button>
+        </div>
+        <div id="ivBody" class="iv-body"></div>
       </section>
 
       <!-- Main Player & Live Speed Layout -->
@@ -319,6 +331,9 @@
               <p style="font-size: 13px; max-width: 380px; margin: 0 auto; color: #64748b;">
                 Select your camera device above and click "Start Camera" to stream live video, track pitch crease, and record bowling deliveries.
               </p>
+              <p style="font-size: 12px; max-width: 380px; margin: 10px auto 0; color: #64748b;">
+                A short camera setup check runs first. Live starts automatically when it passes.
+              </p>
             </div>
 
             <!-- Canvas HUD -->
@@ -331,6 +346,9 @@
               </div>
               <div id="liveDrsBadge" class="hud-badge drs" style="display: none;">
                 <span>DRS:</span> <strong id="liveDrsBadgeText">20.12m Pitch Active</strong>
+              </div>
+              <div id="liveSetupBadge" class="hud-badge success" style="display: none;">
+                <span>SETUP:</span> <strong id="liveSetupBadgeText">PASS</strong>
               </div>
               <div id="liveRecordIndicator" class="hud-badge danger" style="display: none;">
                 <span>REC:</span> <strong id="liveRecordTimer">00:00</strong>
@@ -404,6 +422,8 @@
 
   </main>
 
+  <script src="/static/live-gate.js"></script>
+  <script src="/static/input-validation.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/setup-validation.js"></script>
 </body>

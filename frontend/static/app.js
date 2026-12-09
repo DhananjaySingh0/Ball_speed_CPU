@@ -24,6 +24,7 @@
     pollInterval: null,
     analysisResult: null,
     isAnalyzing: false,
+    uploadSeq: 0,                // counts uploads: a newer upload supersedes an older one that is still being validated
 
     // Live Camera State
     currentMode: 'video', // 'video' | 'live'
@@ -36,8 +37,26 @@
     isRecording: false,
     liveDrsData: null,
     liveAnimFrame: null,
-    sessionDeliveries: []
+    sessionDeliveries: [],
+
+    // Live session telemetry (/ws/live, only for a session that passed setup validation)
+    captureCancelled: false,   // set to stop a setup clip that is still being recorded
+    liveSocket: null,
+    telemetryTimer: null,
+    telemetryInFlight: false,
+    telemetrySentAt: 0,
+    socketClosing: false,
+    socketRetries: 0
   };
+
+  // Live telemetry stream
+  const TELEMETRY_INTERVAL_MS = 500;
+  const TELEMETRY_MAX_WIDTH = 960;
+  const SOCKET_CONNECT_TIMEOUT_MS = 8000;
+  const SOCKET_MAX_RETRIES = 3;
+
+  let liveGate = null;   // LiveGate controller (static/live-gate.js)
+  let inputValidation = null;   // report of the automatic setup validation of an uploaded video (static/input-validation.js)
 
   // DOM Elements
   const el = {
@@ -110,6 +129,8 @@
     liveRecordIndicator: document.getElementById('liveRecordIndicator'),
     liveRecordTimer: document.getElementById('liveRecordTimer'),
     liveAutoCalibBtn: document.getElementById('liveAutoCalibBtn'),
+    liveSetupBadge: document.getElementById('liveSetupBadge'),
+    liveSetupBadgeText: document.getElementById('liveSetupBadgeText'),
     liveResolutionText: document.getElementById('liveResolutionText'),
     liveFpsText: document.getElementById('liveFpsText'),
 
@@ -181,7 +202,11 @@
     if (el.modeCardVideo) el.modeCardVideo.addEventListener('click', () => switchMode('video'));
     if (el.modeCardLive) el.modeCardLive.addEventListener('click', () => switchMode('live'));
 
+    // Setup validation report of uploaded videos
+    initInputValidation();
+
     // Live Camera Controls
+    initLiveGate();
     if (el.startCameraBtn) el.startCameraBtn.addEventListener('click', startLiveCamera);
     if (el.stopCameraBtn) el.stopCameraBtn.addEventListener('click', stopLiveCamera);
     if (el.recordDeliveryBtn) el.recordDeliveryBtn.addEventListener('click', startRecordingDelivery);
@@ -205,7 +230,8 @@
       if (el.modeCardLive) el.modeCardLive.classList.remove('active');
       if (el.videoModeView) el.videoModeView.classList.add('active');
       if (el.liveModeView) el.liveModeView.classList.remove('active');
-      if (state.cameraRunning) stopLiveCamera();
+      // leaving Live: end a running session, or abandon a setup check that is still in progress
+      if (state.cameraRunning || (liveGate && (liveGate.isBusy() || liveGate.sessionId()))) stopLiveCamera();
     }
   }
 
@@ -240,81 +266,189 @@
     }
   }
 
-  async function startLiveCamera() {
-    try {
+  // --------------------------------------------------------------------------
+  // Input Video: every upload is validated by the backend; the report is shown before the speed analysis starts
+  // --------------------------------------------------------------------------
+  function initInputValidation() {
+    const card = document.getElementById('inputValidationCard');
+    const body = document.getElementById('ivBody');
+    if (!window.InputValidation || !card || !body) {
+      // The backend still validates every upload; without this script the report just cannot be shown.
+      console.error('input-validation.js did not load; the setup validation report cannot be shown.');
+      return;
+    }
+    const cardUi = window.InputValidation.createCardUi({
+      document, card, body,
+      fileLabel: document.getElementById('ivFile'),
+      toggle: document.getElementById('ivToggle')
+    });
+    inputValidation = window.InputValidation.createController({
+      api: window.InputValidation.createApi((...args) => window.fetch(...args)),
+      ui: {
+        showProgress(p) {
+          cardUi.showProgress(p);
+          // keep the existing progress bar moving between the upload (10%) and the speed analysis (20%+)
+          updateProgress(Math.max(10, Math.min(19, 10 + Math.round((p.pct || 0) * 0.09))),
+            `Validating the camera setup: ${p.stage}`);
+        },
+        askLowFps: cardUi.askLowFps,
+        showReport: cardUi.showReport,
+        showError: cardUi.showError,
+        clear: cardUi.clear
+      }
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // Start Live: camera setup validation first (static/live-gate.js drives the sequence)
+  // --------------------------------------------------------------------------
+  function initLiveGate() {
+    if (!window.LiveGate) {
+      // Fail closed: without the validation step there is no way to start live.
+      console.error('live-gate.js did not load; live cannot be started.');
       if (el.startCameraBtn) {
         el.startCameraBtn.disabled = true;
-        el.startCameraBtn.textContent = 'Connecting...';
+        el.startCameraBtn.title = 'The camera setup validation did not load. Reload the page.';
       }
+      return;
+    }
+    liveGate = window.LiveGate.createController({
+      api: window.LiveGate.createApi((...args) => window.fetch(...args)),
+      ui: window.LiveGate.createDomUi({
+        document,
+        host: el.liveCanvas ? el.liveCanvas.parentElement : null,
+        startButton: el.startCameraBtn,
+        setupBadge: el.liveSetupBadge,
+        setupBadgeText: el.liveSetupBadgeText
+      }),
+      captureClip: captureSetupClip,
+      openCamera: openLiveCamera,
+      closeCamera: teardownLiveMedia,
+      connectSocket: connectLiveSocket,
+      sendBeacon: (url, blob) => navigator.sendBeacon && navigator.sendBeacon(url, blob)
+    });
+    // a closed tab cannot finish a request, so the server is told by beacon that the session is over
+    window.addEventListener('pagehide', () => liveGate.endOnUnload());
+  }
 
-      const deviceId = el.cameraDeviceSelect ? el.cameraDeviceSelect.value : null;
-      const constraints = {
-        video: {
-          width: { ideal: 1920, min: 1280 },
-          height: { ideal: 1080, min: 720 },
-          frameRate: { ideal: 60, min: 30 }
-        },
-        audio: false
-      };
-      if (deviceId && deviceId !== 'default') {
-        constraints.video.deviceId = { exact: deviceId };
-      } else {
-        constraints.video.facingMode = { ideal: 'environment' };
-      }
-
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      state.cameraStream = stream;
-      state.cameraRunning = true;
-
-      if (el.liveVideo) {
-        el.liveVideo.srcObject = stream;
-        await el.liveVideo.play();
-      }
-
-      // Update UI elements
-      if (el.cameraPlaceholder) el.cameraPlaceholder.style.display = 'none';
-      if (el.liveVideo) el.liveVideo.style.display = 'none';
-      if (el.liveCanvas) el.liveCanvas.style.display = 'block';
-
-      if (el.startCameraBtn) el.startCameraBtn.style.display = 'none';
-      if (el.stopCameraBtn) el.stopCameraBtn.style.display = 'inline-flex';
-      if (el.recordDeliveryBtn) el.recordDeliveryBtn.style.display = 'inline-flex';
-      if (el.liveAutoCalibBtn) el.liveAutoCalibBtn.disabled = false;
-
-      if (el.cameraStateBadge) {
-        el.cameraStateBadge.className = 'status-pill online';
-        el.cameraStateBadge.textContent = 'Online';
-      }
-      if (el.liveCameraBadgeText) el.liveCameraBadgeText.textContent = 'Connected (60 FPS)';
-      if (el.liveCameraBadge) el.liveCameraBadge.className = 'hud-badge success';
-
-      const track = stream.getVideoTracks()[0];
-      const settings = track.getSettings ? track.getSettings() : {};
-      if (el.liveResolutionText) {
-        el.liveResolutionText.textContent = `${settings.width || 1280}x${settings.height || 720}`;
-      }
-      if (el.liveFpsText) {
-        el.liveFpsText.textContent = `${Math.round(settings.frameRate || 60)} FPS`;
-      }
-
-      startLiveCanvasLoop();
-
-    } catch (err) {
-      console.error('Camera startup error:', err);
-      alert('Could not start live camera. Please ensure camera device is connected and browser permissions are granted.');
-      if (el.cameraStateBadge) {
-        el.cameraStateBadge.className = 'status-pill offline';
-        el.cameraStateBadge.textContent = 'Error';
-      }
-    } finally {
-      if (el.startCameraBtn) {
-        el.startCameraBtn.disabled = false;
-        el.startCameraBtn.textContent = '▶ Start Camera';
-      }
+  async function startLiveCamera() {
+    if (!liveGate) return;
+    const result = await liveGate.start();   // validates the camera setup; only then does live start
+    if (result.outcome === 'ERROR' && el.cameraStateBadge) {
+      el.cameraStateBadge.className = 'status-pill offline';
+      el.cameraStateBadge.textContent = 'Error';
     }
   }
 
+  // The setup clip and the live camera use the same settings, so the setup that was validated is the one that goes live.
+  function cameraConstraints() {
+    const deviceId = el.cameraDeviceSelect ? el.cameraDeviceSelect.value : null;
+    const constraints = {
+      video: {
+        width: { ideal: 1920, min: 1280 },
+        height: { ideal: 1080, min: 720 },
+        frameRate: { ideal: 60, min: 30 }
+      },
+      audio: false
+    };
+    if (deviceId && deviceId !== 'default') {
+      constraints.video.deviceId = { exact: deviceId };
+    } else {
+      constraints.video.facingMode = { ideal: 'environment' };
+    }
+    return constraints;
+  }
+
+  /** Records `seconds` from the selected camera for the setup validation, then releases the camera again. */
+  async function captureSetupClip(seconds, onTick) {
+    if (typeof MediaRecorder === 'undefined') {
+      throw new Error('This browser cannot record video, which the setup check needs.');
+    }
+    const stream = await navigator.mediaDevices.getUserMedia(cameraConstraints());
+    state.captureCancelled = false;
+    try {
+      const mimeTypes = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+      const mimeType = mimeTypes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      // a high bitrate: compression blur would otherwise be measured as an out-of-focus camera
+      const recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 8000000 });
+      const chunks = [];
+      recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+      const stopped = new Promise((resolve, reject) => {
+        recorder.onstop = resolve;
+        recorder.onerror = (e) => reject((e && e.error) || new Error('Recording the setup clip failed.'));
+      });
+      recorder.start(250);
+      const startedAt = performance.now();
+      await new Promise((resolve) => {
+        const timer = setInterval(() => {
+          const elapsed = (performance.now() - startedAt) / 1000;
+          onTick(Math.min(elapsed, seconds));
+          if (elapsed >= seconds || state.captureCancelled) {
+            clearInterval(timer);
+            resolve();
+          }
+        }, 250);
+      });
+      if (recorder.state !== 'inactive') recorder.stop();
+      await stopped;
+      const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
+      if (blob.size === 0) throw new Error('The camera produced no video.');
+      return blob;
+    } finally {
+      stream.getTracks().forEach((t) => t.stop());
+    }
+  }
+
+  /** Opens the live camera and its preview. Called only once the setup validation allows live. */
+  async function openLiveCamera() {
+    const stream = await navigator.mediaDevices.getUserMedia(cameraConstraints());
+    state.cameraStream = stream;
+    state.cameraRunning = true;
+
+    if (el.liveVideo) {
+      el.liveVideo.srcObject = stream;
+      await el.liveVideo.play();
+    }
+
+    // Update UI elements
+    if (el.cameraPlaceholder) el.cameraPlaceholder.style.display = 'none';
+    if (el.liveVideo) el.liveVideo.style.display = 'none';
+    if (el.liveCanvas) el.liveCanvas.style.display = 'block';
+
+    if (el.startCameraBtn) el.startCameraBtn.style.display = 'none';
+    if (el.stopCameraBtn) el.stopCameraBtn.style.display = 'inline-flex';
+    if (el.recordDeliveryBtn) el.recordDeliveryBtn.style.display = 'inline-flex';
+    if (el.liveAutoCalibBtn) el.liveAutoCalibBtn.disabled = false;
+
+    if (el.cameraStateBadge) {
+      el.cameraStateBadge.className = 'status-pill online';
+      el.cameraStateBadge.textContent = 'Online';
+    }
+    if (el.liveCameraBadgeText) el.liveCameraBadgeText.textContent = 'Connected (60 FPS)';
+    if (el.liveCameraBadge) el.liveCameraBadge.className = 'hud-badge success';
+
+    const track = stream.getVideoTracks()[0];
+    const settings = track.getSettings ? track.getSettings() : {};
+    if (el.liveResolutionText) {
+      el.liveResolutionText.textContent = `${settings.width || 1280}x${settings.height || 720}`;
+    }
+    if (el.liveFpsText) {
+      el.liveFpsText.textContent = `${Math.round(settings.frameRate || 60)} FPS`;
+    }
+
+    startLiveCanvasLoop();
+  }
+
+  /** Stop Camera: releases the camera, closes the telemetry connection and ends the live session on the server. */
   function stopLiveCamera() {
+    state.captureCancelled = true;   // a setup clip that is still being recorded stops now
+    closeLiveSocket();
+    teardownLiveMedia();
+    if (liveGate) liveGate.release('user_stopped');
+  }
+
+  function teardownLiveMedia() {
+    stopTelemetryLoop();
     state.cameraRunning = false;
     if (state.cameraStream) {
       state.cameraStream.getTracks().forEach(t => t.stop());
@@ -342,6 +476,147 @@
     }
     if (el.liveCameraBadgeText) el.liveCameraBadgeText.textContent = 'Offline';
     if (el.liveCameraBadge) el.liveCameraBadge.className = 'hud-badge warning';
+  }
+
+  // --------------------------------------------------------------------------
+  // Live telemetry over /ws/live (the server only accepts a session that is allowed to be live)
+  // --------------------------------------------------------------------------
+  function connectLiveSocket(sessionId) {
+    state.socketClosing = false;
+    state.socketRetries = 0;
+    return openLiveSocket(sessionId);
+  }
+
+  /** Resolves when the server accepted the connection for this session ("connected" message). */
+  function openLiveSocket(sessionId) {
+    return new Promise((resolve, reject) => {
+      const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      let socket;
+      try {
+        socket = new WebSocket(`${scheme}//${window.location.host}/ws/live?session_id=${encodeURIComponent(sessionId)}`);
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      let accepted = false;
+      const timer = setTimeout(() => {
+        if (accepted) return;
+        try { socket.close(); } catch (_) { /* already closed */ }
+        reject(new Error('The server did not accept the live connection in time.'));
+      }, SOCKET_CONNECT_TIMEOUT_MS);
+
+      socket.onmessage = (event) => {
+        let message;
+        try { message = JSON.parse(event.data); } catch (_) { return; }
+        if (!accepted) {
+          if (message.type !== 'connected') return;
+          accepted = true;
+          clearTimeout(timer);
+          state.liveSocket = socket;
+          state.telemetryInFlight = false;
+          startTelemetryLoop();
+          resolve();
+          return;
+        }
+        handleLiveTelemetry(message);
+      };
+      socket.onclose = (event) => {
+        clearTimeout(timer);
+        if (!accepted) {
+          reject(new Error(event.reason || `The connection was closed (code ${event.code}).`));
+          return;
+        }
+        handleSocketClosed(sessionId, event);
+      };
+      socket.onerror = () => { /* onclose follows, with the details */ };
+    });
+  }
+
+  function closeLiveSocket() {
+    state.socketClosing = true;
+    stopTelemetryLoop();
+    const socket = state.liveSocket;
+    state.liveSocket = null;
+    if (socket) {
+      try { socket.close(); } catch (_) { /* already closed */ }
+    }
+  }
+
+  function handleSocketClosed(sessionId, event) {
+    stopTelemetryLoop();
+    state.liveSocket = null;
+    if (state.socketClosing || !state.cameraRunning) return;   // we closed it ourselves
+    if (event.code === 4403 || event.code === 4410) {          // the server ended or no longer allows this session
+      stopLiveCamera();
+      alert(`The live session ended: ${event.reason || 'the server closed it'}.`);
+      return;
+    }
+    // a dropped connection: try again a few times; the preview and delivery recording do not depend on it
+    setTelemetryOffline(true);
+    if (state.socketRetries >= SOCKET_MAX_RETRIES) return;
+    const delay = 1000 * Math.pow(2, state.socketRetries++);
+    setTimeout(() => {
+      if (state.socketClosing || !state.cameraRunning) return;
+      openLiveSocket(sessionId)
+        .then(() => { state.socketRetries = 0; setTelemetryOffline(false); })
+        .catch(() => handleSocketClosed(sessionId, { code: 1006 }));
+    }, delay);
+  }
+
+  function setTelemetryOffline(offline) {
+    if (el.liveCameraBadgeText) {
+      el.liveCameraBadgeText.textContent = offline ? 'Connected - telemetry offline' : 'Connected (60 FPS)';
+    }
+    if (el.liveCameraBadge) el.liveCameraBadge.className = `hud-badge ${offline ? 'warning' : 'success'}`;
+  }
+
+  function startTelemetryLoop() {
+    stopTelemetryLoop();
+    state.telemetryTimer = setInterval(sendTelemetryFrame, TELEMETRY_INTERVAL_MS);
+  }
+
+  function stopTelemetryLoop() {
+    if (state.telemetryTimer) clearInterval(state.telemetryTimer);
+    state.telemetryTimer = null;
+    state.telemetryInFlight = false;
+  }
+
+  let telemetryCanvas = null;
+
+  /** One small JPEG of the camera (not the canvas, which carries the guide overlay), and only one at a time. */
+  function sendTelemetryFrame() {
+    const socket = state.liveSocket;
+    const video = el.liveVideo;
+    if (!socket || socket.readyState !== WebSocket.OPEN || !video || !video.videoWidth) return;
+    if (state.telemetryInFlight && Date.now() - state.telemetrySentAt < 5000) return;
+    const scale = Math.min(1, TELEMETRY_MAX_WIDTH / video.videoWidth);
+    telemetryCanvas = telemetryCanvas || document.createElement('canvas');
+    telemetryCanvas.width = Math.round(video.videoWidth * scale);
+    telemetryCanvas.height = Math.round(video.videoHeight * scale);
+    telemetryCanvas.getContext('2d').drawImage(video, 0, 0, telemetryCanvas.width, telemetryCanvas.height);
+    state.telemetryInFlight = true;
+    state.telemetrySentAt = Date.now();
+    telemetryCanvas.toBlob((blob) => {
+      if (blob && socket.readyState === WebSocket.OPEN) socket.send(blob);
+      else state.telemetryInFlight = false;
+    }, 'image/jpeg', 0.7);
+  }
+
+  function handleLiveTelemetry(message) {
+    if (message.type !== 'telemetry' || !message.data) return;
+    state.telemetryInFlight = false;
+    const calibration = message.data.calibration_status || {};
+    const camera = message.data.camera_status || {};
+    const locked = Boolean(calibration.drs_line_present);
+    if (el.liveStumpsBadgeText) el.liveStumpsBadgeText.textContent = locked ? 'Stumps Locked' : 'Searching...';
+    if (el.liveStumpsBadge) el.liveStumpsBadge.className = `hud-badge ${locked ? 'success' : 'warning'}`;
+    if (el.liveDrsBadge) el.liveDrsBadge.style.display = locked || state.liveDrsData ? 'flex' : 'none';
+    if (camera.is_stable === false && el.liveCameraBadgeText) {
+      el.liveCameraBadgeText.textContent = 'Camera moved';
+      if (el.liveCameraBadge) el.liveCameraBadge.className = 'hud-badge danger';
+    } else if (state.socketRetries === 0) {
+      setTelemetryOffline(false);
+    }
   }
 
   function startLiveCanvasLoop() {
@@ -715,7 +990,11 @@
     // Reset speed readouts to Calculating state
     resetSpeedDisplayToCalculating();
 
-    // 2. AUTOMATIC UPLOAD & BACKGROUND SPEED ANALYSIS
+    // A new upload replaces whatever was being validated or analysed before it
+    const uploadId = ++state.uploadSeq;
+    if (inputValidation) inputValidation.clear();
+
+    // 2. AUTOMATIC UPLOAD, SETUP VALIDATION & BACKGROUND SPEED ANALYSIS
     updateProgress(10, 'Uploading video to analysis server...');
     showProgressCard(true);
 
@@ -742,6 +1021,19 @@
         applyMetadataToUI(uploadData.metadata);
       }
 
+      // The backend has started the setup validation of this upload. Wait for it and show the complete report
+      // (every check, PASS or FAIL); a validation that fails or cannot run is shown, never hidden, and the speed
+      // analysis, a separate process, goes on afterwards as before.
+      if (inputValidation) {
+        // A video below 35 FPS first asks the user (Cancel / Continue); Continue then starts this same validation.
+        const validation = await inputValidation.run(uploadData);
+        if (validation.outcome === 'DECLINED' && uploadId === state.uploadSeq) {
+          returnToUploadScreen();                   // Cancel: no validation, no speed analysis; the file stays on the server
+          return;
+        }
+      }
+      if (uploadId !== state.uploadSeq) return;     // another video was chosen meanwhile
+
       // Automatically launch speed detection on the server
       await triggerSpeedAnalysis(serverPath);
 
@@ -752,10 +1044,22 @@
     }
   }
 
+  function returnToUploadScreen() {
+    showProgressCard(false);
+    if (el.videoWorkspace) el.videoWorkspace.style.display = 'none';
+    if (el.videoFileInput) el.videoFileInput.value = '';
+    if (el.mainVideoPlayer) { el.mainVideoPlayer.pause(); }
+    state.currentVideoPath = null;
+    resetSpeedDisplayToCalculating();
+    if (el.uploadPanel) el.uploadPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
   // --------------------------------------------------------------------------
   // Server-side Quick Test Deliveries
   // --------------------------------------------------------------------------
   async function loadServerVideo(videoPath, videoName, metadata) {
+    state.uploadSeq += 1;                       // a Quick Test video replaces an upload that is still being validated
+    if (inputValidation) inputValidation.clear();   // its report belongs to the upload, not to this server video
     state.currentVideoPath = videoPath;
     state.currentVideoName = videoName;
     state.currentVideoMeta = metadata || null;

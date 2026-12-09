@@ -27,6 +27,19 @@ Designed for live net practice, broadcast setups, or connected webcams/capture c
 - **Real-Time Stump & DRS Overlay:** Overlays bounding boxes, stump tops, bases, base centres $A$ and $B$, and a vibrant cyan DRS reference line.
 - **Speed Telemetry:** Detects bowling release and ball trajectory in real-time, displaying `MEASURED` speed with confidence metrics or explicit `NOT_MEASURED` status.
 - **WebSocket Streaming:** Bi-directional JSON/binary WebSocket at `/ws/live` delivering sub-50ms telemetry.
+- **Pre-Live Camera Validation:** *Start Camera* does not open live straight away. The backend first runs the existing camera setup validation (the same engine and thresholds as the *Camera Setup Validation* card) on a short clip recorded from the selected camera.
+  - **All checks pass:** the result is shown as PASS and live starts automatically. No question is asked.
+  - **Any check fails:** live does **not** start. A popup shows the complete report (overall PASS/FAIL, every check with its measured value, expected threshold and failure reason, and the validation time) with **Cancel** and **Bypass Checks**. Bypass asks for a second confirmation. It never changes thresholds, results, calibration, detection or the speed QC gates; the original failed report is kept in `storage/live_sessions/<session_id>.json` (with who/when confirmed the bypass) for auditing.
+  - **Enforced by the backend:** a live session (`/api/live/session`) moves `AWAITING_CLIP → VALIDATING → AUTHORIZED (VALIDATION_PASSED | BYPASSED) → ACTIVE → ENDED`. `/ws/live` (close code `4403` if not authorised, `4409` if a connection already exists, `4410` if the session ended), `/api/live/process_frame` and `/api/camera/connect` accept only an `ACTIVE` session. Only one live session can be open at a time.
+
+  | Endpoint | Purpose |
+  |---|---|
+  | `POST /api/live/session` | Open a session (`409` if another one is open) |
+  | `POST /api/live/session/{id}/validation` | Upload the setup clip: calls the existing `POST /api/setup-validation` |
+  | `GET /api/live/session/{id}` | State, authorisation and the full per-check report |
+  | `POST /api/live/session/{id}/bypass` | `{confirm: true, validation_id}`: only for a failed, finished validation |
+  | `POST /api/live/session/{id}/activate` | Authorised → active (resets live runtime state) |
+  | `POST /api/live/session/{id}/end` | Cancel/stop; releases the camera (idempotent) |
 
 ### Mode 2: INPUT VIDEO
 Designed for recorded broadcast footage, coaching deliveries, and official match review.
@@ -37,6 +50,12 @@ Designed for recorded broadcast footage, coaching deliveries, and official match
 - **Manual Landmark Correction UI:** Fallback 8-point visual pin repositioning with instant live reprojection error feedback.
 - **Background Processing Engine:** Multi-threaded asynchronous delivery processing with real-time percentage progress bar.
 - **Comprehensive Outputs:** Automatically generates broadcast video, diagnostic telemetry video, JSON audit trail, and 17-column Excel summary.
+- **Automatic Setup Validation of Every Upload:** `POST /api/video/upload` starts the existing camera setup validation (same engine, same checks and thresholds as the *Camera Setup Validation* card) for every uploaded video, with no extra button. The page follows it, shows the complete **Setup Validation Report** (overall PASS/FAIL; every check green or red with measured value, expected threshold and failure reason; a list of *all* failed checks; the validation time) and then starts the speed analysis as before.
+  - Validation and speed calculation are separate: a failed validation is shown in full and is never hidden or turned into a pass, and it does not change the speed engine, its QC gates or its outputs. A validation that cannot run is reported as an error ("camera setup not verified").
+  - The upload response gains `validation` (`{id, state, ...}`). `GET /api/video/validation/{id}` returns the state (`QUEUED`, `RUNNING`, `COMPLETED`, `ERROR`) and the full per-check report. There is one validation per upload; a busy engine queues it.
+  - The original report stays in `storage/setup_validation/<validation_id>/report.json`; `storage/input_validations/<id>.json` links it to the uploaded file. Validating a delivery does not change the camera's own setup status (the Setup card).
+  - **Low FPS warning:** the upload reads the frame rate the file itself declares (`metadata.fps_reported`) and returns `fps_check`. Below **35 FPS** (or when the file declares none) the validation does not start yet: the page shows a *Low Video Quality* popup with the detected FPS, the 35 FPS minimum and an accuracy warning. **Cancel** stops everything (the uploaded file is kept, no validation, no speed analysis); **Continue** starts the normal validation through `POST /api/video/validation {video_path}`, shows the full report and follows the usual rules. Continue is not an approval. 35 FPS or more: no popup. The video is never altered (no FPS change, interpolation or frame skipping), and 35 is used only for this warning (`MIN_RECOMMENDED_FPS`), not for any validation threshold.
+  - A file that is not a readable video is rejected with `400` and is not kept. Quick Test videos already on the server are not uploads and are not validated.
 
 ---
 
@@ -213,6 +232,15 @@ python cricket_ball_speed/tests/run_all.py
 
 # 2. Run all 20 FastAPI REST endpoints & DRS engine integration tests
 python -m unittest discover -s tests -p "test_*.py" -v
+
+# 3. Pre-live validation only: backend (tests/test_live_session.py) and the browser tests of
+#    frontend/static/live-gate.js (tests/frontend/live_gate.test.html, run in headless Chrome/Edge by
+#    tests/test_live_gate_frontend.py; open the .html file directly in any browser to see each test)
+python -m unittest tests.test_live_session tests.test_live_gate_frontend -v
+
+# 4. Automatic validation of uploaded Input Videos: backend (tests/test_input_video_validation.py) and the browser
+#    tests of frontend/static/input-validation.js (tests/frontend/input_validation.test.html, same runner)
+python -m unittest tests.test_input_video_validation tests.test_live_gate_frontend -v
 ```
 =======
 # Ball_test_speed_

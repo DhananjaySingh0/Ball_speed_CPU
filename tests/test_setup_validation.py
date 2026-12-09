@@ -270,7 +270,9 @@ class ApiAndStatus(unittest.TestCase):
                          ["preview.jpg", "report.json"])
         self.assertEqual(self.new_manager().status()["setup_status"], "READY")
 
-    def test_17_bowling_uploads_do_not_touch_setup_status(self):
+    def test_17_bowling_uploads_are_validated_but_do_not_touch_setup_status(self):
+        """Every uploaded bowling video is validated automatically (tests/test_input_video_validation.py covers the
+        report in full); the validation of a delivery is not the camera setup, so the setup status stays as it was."""
         self.assertTrue(self.run_setup(good_video())["setup_ready"])
         before = self.status()
 
@@ -281,18 +283,27 @@ class ApiAndStatus(unittest.TestCase):
             analysed.append(video_path)
             return {"status": "completed"}
 
+        def failing_validation(video_path, stump_model, **kwargs):
+            """Stands in for the engine: every check fails (the engine itself is covered above)."""
+            checks = {key: {**svc._check(False, "stand-in: not verified"), "label": label}
+                      for key, label in svc.CHECK_LABELS.items()}
+            return {"test_video": {"resolution": "1080x1920"}, "checks": checks, "calibration": None,
+                    "preview_written": False, "error": None}
+
         service = app_module.video_service
-        forbidden = mock.Mock(side_effect=AssertionError("setup validation ran on a bowling video"))
-        with mock.patch.object(service, "upload_dir", uploads), mock.patch.object(service, "task_dir", tasks), \
-                mock.patch.object(service, "output_dir", output), \
-                mock.patch("v5_adapter.run_v5_pipeline", fake_speed_pipeline), \
-                mock.patch.object(svc, "run_validation", forbidden), \
-                mock.patch.object(self.manager, "start", forbidden):
+        with mock.patch.object(service, "upload_dir", uploads), mock.patch.object(service, "task_dir", tasks),                 mock.patch.object(service, "output_dir", output),                 mock.patch("v5_adapter.run_v5_pipeline", fake_speed_pipeline),                 mock.patch.object(svc, "run_validation", failing_validation):
             for number in range(1, 5):
                 with open(good_video(), "rb") as fh:
                     res = self.client.post("/api/video/upload",
                                            files={"file": (f"bowling_{number}.mp4", fh, "video/mp4")})
                 self.assertEqual(res.status_code, 200, res.text)
+                request_id = res.json()["validation"]["id"]
+                for _ in range(200):                      # the page waits for the report, then starts the analysis
+                    view = self.client.get(f"/api/video/validation/{request_id}").json()
+                    if view["complete"]:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual((view["state"], view["passed"]), ("COMPLETED", False))
                 started = self.client.post("/api/video/analyze", json={"video_path": res.json()["file_path"]})
                 self.assertEqual(started.status_code, 200, started.text)
                 task = started.json()["task_id"]
@@ -302,7 +313,6 @@ class ApiAndStatus(unittest.TestCase):
                     time.sleep(0.05)
                 self.assertEqual(self.status(), before)
         self.assertEqual(len(analysed), 4)
-        forbidden.assert_not_called()
 
     def test_18_revalidation_after_camera_moved(self):
         first = self.run_setup(good_video())

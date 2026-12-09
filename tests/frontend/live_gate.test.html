@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>live-gate.js tests</title>
+  <link rel="stylesheet" href="../../frontend/static/style.css">
+  <link rel="stylesheet" href="../../frontend/static/live-gate.css">
+  <style>
+    body { font: 13px/1.5 monospace; padding: 12px; }
+    #results { white-space: pre-wrap; }
+    #stage { position: relative; width: 400px; height: 120px; background: #000; }
+  </style>
+</head>
+<body>
+  <h3>live-gate.js tests</h3>
+  <button id="startBtn">▶ Start Camera</button>
+  <div id="stage"></div>
+  <div class="canvas-hud" style="position: static;">
+    <div id="setupBadge" class="hud-badge success" style="display: none;"><span>SETUP:</span> <strong id="setupBadgeText"></strong></div>
+  </div>
+  <pre id="results"></pre>
+  <script src="../../frontend/static/live-gate.js"></script>
+  <script src="live_gate.test.js"></script>
+</body>
+</html>

@@ -88,6 +88,8 @@ storage/logs/*
 storage/tasks/*
 !storage/tasks/.gitkeep
 storage/setup_validation/
+storage/live_sessions/
+storage/input_validations/
 storage/input_video/mobile_app/*
 !storage/input_video/mobile_app/.gitkeep
 storage/input_video/website/*

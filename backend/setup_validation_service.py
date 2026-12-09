@@ -901,7 +901,9 @@ class SetupValidationManager:
         return os.path.join(self.storage_dir, "status.json")
 
     # -- public --------------------------------------------------------------
-    def start(self, filename: str, stream: Any, max_bytes: int) -> str:
+    def start(self, filename: str, stream: Any, max_bytes: int, *, update_status: bool = True) -> str:
+        """Starts a validation of the video in `stream`. update_status=False keeps the result out of the application's
+        setup status (status.json): used for a video that is not the camera setup test, such as an uploaded delivery."""
         if not self._run_lock.acquire(blocking=False):
             raise ValidationBusy("A setup validation is already running.")
         try:
@@ -925,10 +927,11 @@ class SetupValidationManager:
                       "can_start_analysis": False, "test_video": {"filename": os.path.basename(filename)}}
             self._write(self._report_path(validation_id), record)
             self._running_id = validation_id
-            # A revalidation in progress is not a verified setup.
-            self._write(self._status_path, {"setup_status": "VALIDATING", "setup_ready": False,
-                                            "validation_id": validation_id, "validation_timestamp": None})
-            threading.Thread(target=self._run, args=(record, video_path), daemon=True,
+            if update_status:
+                # A revalidation in progress is not a verified setup.
+                self._write(self._status_path, {"setup_status": "VALIDATING", "setup_ready": False,
+                                                "validation_id": validation_id, "validation_timestamp": None})
+            threading.Thread(target=self._run, args=(record, video_path, update_status), daemon=True,
                              name="setup-validation").start()
             return validation_id
         except BaseException:
@@ -936,7 +939,7 @@ class SetupValidationManager:
             self._run_lock.release()
             raise
 
-    def _run(self, record: Dict[str, Any], video_path: str) -> None:
+    def _run(self, record: Dict[str, Any], video_path: str, update_status: bool = True) -> None:
         validation_id = record["validation_id"]
         folder = os.path.dirname(video_path)
         preview = os.path.join(folder, "preview.jpg")
@@ -953,11 +956,11 @@ class SetupValidationManager:
                 models = {"stumps": None, "pitch": None}
             result = run_validation(video_path, models["stumps"], pitch_model=models.get("pitch"),
                                     preview_path=preview, progress=progress)
-            self._finish(record, result)
+            self._finish(record, result, update_status)
         except Exception as exc:                       # e.g. the report cannot be written
             logger.exception("Setup validation %s crashed", validation_id)
             checks = {k: {**_check(False, f"not verified: {exc}"), "label": v} for k, v in CHECK_LABELS.items()}
-            self._finish(record, {"checks": checks, "error": str(exc)})
+            self._finish(record, {"checks": checks, "error": str(exc)}, update_status)
         finally:
             try:
                 os.remove(video_path)                  # only needed for this analysis
@@ -966,7 +969,7 @@ class SetupValidationManager:
             self._running_id = None
             self._run_lock.release()
 
-    def _finish(self, record: Dict[str, Any], result: Dict[str, Any]) -> None:
+    def _finish(self, record: Dict[str, Any], result: Dict[str, Any], update_status: bool = True) -> None:
         validation_id = record["validation_id"]
         reasons = decide(result["checks"])
         ready = not reasons
@@ -985,8 +988,9 @@ class SetupValidationManager:
                          "calibration": result.get("calibration")},
         )
         self._write(self._report_path(validation_id), record)
-        self._write(self._status_path, {"setup_status": "READY" if ready else "NOT_READY", "setup_ready": ready,
-                                        "validation_id": validation_id, "validation_timestamp": timestamp})
+        if update_status:
+            self._write(self._status_path, {"setup_status": "READY" if ready else "NOT_READY", "setup_ready": ready,
+                                            "validation_id": validation_id, "validation_timestamp": timestamp})
 
     def status(self) -> Dict[str, Any]:
         latest = self._read(self._status_path)

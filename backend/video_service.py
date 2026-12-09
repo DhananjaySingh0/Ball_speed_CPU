@@ -110,7 +110,14 @@ class VideoService:
             while chunk := upload_file.file.read(1024 * 1024):
                 f.write(chunk)
 
-        metadata = self.get_video_metadata(dest_path)
+        try:
+            metadata = self.get_video_metadata(dest_path)
+        except (ValueError, FileNotFoundError):
+            try:
+                os.remove(dest_path)          # an unreadable file is not a delivery: it must not take a ball number
+            except OSError:
+                pass
+            raise
         return {
             "file_name": os.path.basename(dest_path),
             "file_path": dest_path,
@@ -143,6 +150,8 @@ class VideoService:
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         fps = float(cap.get(cv2.CAP_PROP_FPS))
+        # the frame rate the file itself declares; None when it declares none (fps below then falls back to 30)
+        fps_reported = round(fps, 2) if (fps > 0 and np.isfinite(fps)) else None
         if fps <= 0 or np.isnan(fps):
             fps = 30.0
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -163,6 +172,7 @@ class VideoService:
             "width": w,
             "height": h,
             "fps": round(fps, 2),
+            "fps_reported": fps_reported,
             "total_frames": total_frames,
             "duration_seconds": round(duration, 2)
         }
