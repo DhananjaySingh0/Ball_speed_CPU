@@ -66,6 +66,7 @@ ARTIFACT_MEDIA_TYPES = {
     "line_calibration_debug.png": ("line_calibration_debug", "image/png"),
     "homography_debug.png": ("homography_debug", "image/png"),
     "release_debug.png": ("release_debug", "image/png"),
+    "radar_frame.jpg": ("radar_frame", "image/jpeg"),
 }
 REQUEST_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
@@ -240,6 +241,7 @@ def _process(request_id: str) -> None:
             speed_type=res.get("status"),
             speed_method=res.get("speed_method"),
             quality_score=res.get("qc_score"),
+            radar=res.get("radar"),
             message=None if final_speed else (res.get("rejection_reason") or "Speed could not be measured."),
             output_path=output_path,
             artifact_paths=artifact_paths,
@@ -379,6 +381,7 @@ def result(request_id: str, request: Request, x_api_key: Optional[str] = Header(
         "speed_type": job.get("speed_type"),
         "speed_method": job.get("speed_method"),
         "quality_score": job.get("quality_score"),
+        "radar": job.get("radar"),
         "message": job.get("message"),
         "input_video_url": f"{video_url}?type=input",
         "output_video_url": f"{video_url}?type=output" if job.get("output_path") else None,

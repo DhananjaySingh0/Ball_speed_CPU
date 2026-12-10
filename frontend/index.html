@@ -27,6 +27,7 @@
         <span class="status-dot"></span>
         <span id="systemStatusText">Ready</span>
       </div>
+      <div class="status-pill" title="App version">v2.0.0</div>
     </div>
   </header>
 
@@ -249,6 +250,14 @@
                 <span id="qcScoreVal" class="submetric-val">-- / 100</span>
               </div>
             </div>
+          </div>
+
+          <!-- Radar gun reading: shown separately from the camera speed above -->
+          <div id="radarCard" class="panel-card" style="padding: 18px; text-align: center; display: none;">
+            <span class="submetric-label">📡 Radar Gun Reading</span>
+            <div id="radarSpeedVal" class="submetric-val" style="font-size: 28px;">--.- km/h</div>
+            <div id="radarNote" class="speed-uncertainty-text"></div>
+            <a id="radarFrameLink" href="#" target="_blank" rel="noopener" style="display: none;">See the radar gun picture</a>
           </div>
 
           <!-- Clean Export Options -->

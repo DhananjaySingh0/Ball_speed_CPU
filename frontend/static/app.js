@@ -1298,12 +1298,36 @@
       el.qcScoreVal.textContent = (qc !== null && qc !== undefined) ? `${qc.toFixed(0)} / 100` : '-- / 100';
     }
 
+    displayRadarReading(result, taskId);
+
     // 5. Configure Export Links
     if (result.final_video) {
       configureDownloadLink(el.dlFinalVideo, `/api/video/download/final/${taskId}`, 'delivery_with_speed.mp4');
     }
     configureDownloadLink(el.dlJsonReport, `/api/video/download/json/${taskId}`, 'delivery_report.json');
     configureDownloadLink(el.dlExcelReport, `/api/video/download/excel/${taskId}`, 'delivery_summary.xlsx');
+  }
+
+  // The gun's number is shown on its own card; it never changes the camera speed.
+  function displayRadarReading(result, taskId) {
+    const card = document.getElementById('radarCard');
+    if (!card) return;
+    const radar = result.radar || {};
+    const speed = radar.status === 'READ' ? radar.speed_kmh : null;
+    document.getElementById('radarSpeedVal').textContent =
+      (speed !== null && speed !== undefined) ? `${speed.toFixed(1)} km/h` : '--.- km/h';
+    document.getElementById('radarNote').textContent = {
+      READ: 'Read from the radar gun in your video',
+      UNCERTAIN: 'A radar gun was seen, but its number was not clear',
+      NOT_FOUND: 'No radar gun seen in this video',
+    }[radar.status] || 'The radar gun could not be checked';
+
+    const link = document.getElementById('radarFrameLink');
+    const hasFrame = !!(result.report && result.report.radar && (radar.status === 'READ' || radar.status === 'UNCERTAIN')
+      && radar.source === 'video');
+    link.style.display = hasFrame ? 'inline-block' : 'none';
+    if (hasFrame) link.href = `/api/video/artifact/${taskId}/radar_frame.jpg`;
+    card.style.display = 'block';
   }
 
   function configureDownloadLink(anchorEl, url, filename) {
@@ -1326,6 +1350,8 @@
     state.liveBadgeSpeedReady = false;
     state.releaseTimeSec = null;
     if (el.liveVideoBadge) el.liveVideoBadge.style.display = 'none';
+    const radarCard = document.getElementById('radarCard');
+    if (radarCard) radarCard.style.display = 'none';
 
     if (el.dlFinalVideo) el.dlFinalVideo.classList.add('disabled');
     if (el.dlJsonReport) el.dlJsonReport.classList.add('disabled');

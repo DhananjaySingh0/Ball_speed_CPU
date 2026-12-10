@@ -62,6 +62,10 @@ DEBUG_ARTIFACT_FILES: Dict[str, str] = {
     "release_debug": "release_debug.png",
     "v5_report": "report.json",
 }
+RADAR_FRAME_FILE = "radar_frame.jpg"   # optional: only written when a radar gun is seen
+
+# radar_gun is a self-contained package that reads the speed shown on a handheld gun in the video
+RADAR_DIR = os.path.join(ROOT_DIR, "radar_gun_package")
 
 
 def _load_model_config(config_dir: Optional[str] = None) -> Dict[str, Any]:
@@ -617,6 +621,33 @@ def write_application_report(report: Dict[str, Any], json_report_path: str) -> s
     return json_report_path
 
 
+def read_radar(video_path: str, output_dir: str, manual_speed: Optional[float] = None) -> Dict[str, Any]:
+    """
+    The radar gun reading for a delivery, kept apart from the camera estimate: it never changes it.
+    speed_kmh is set only for a manually supplied value or a reading the gun reader confirmed (status READ).
+    A reader that is missing or fails is reported here and never fails the analysis.
+    """
+    stale = os.path.join(output_dir, RADAR_FRAME_FILE)
+    if os.path.isfile(stale):        # a re-run must not show the previous run's frame
+        os.remove(stale)
+    result: Dict[str, Any] = {"status": "UNAVAILABLE", "source": "video", "speed_kmh": None, "message": None}
+    if manual_speed is not None:
+        result.update(status="READ", source="manual", speed_kmh=manual_speed)
+        return result
+    try:
+        if RADAR_DIR not in sys.path:
+            sys.path.append(RADAR_DIR)
+        from radar_gun import read_radar_speed
+
+        reading = read_radar_speed(video_path, output_dir=output_dir)
+        result.update({k: reading.get(k) for k in (
+            "status", "speed_kmh", "message", "unit", "raw_value", "frame_index", "time_s", "confidence")})
+    except Exception as exc:
+        logger.exception("Radar gun reading failed")
+        result.update(status="ERROR", message=f"The radar gun could not be read: {exc}")
+    return result
+
+
 def run_v5_pipeline(
     *,
     video_path: str,
@@ -696,9 +727,15 @@ def run_v5_pipeline(
         else:
             raw_v5_report = v5_report_override
 
+        _progress(70.0, "Looking for a radar gun in the video")
+        radar = read_radar(video_path, debug_dir, radar_speed)
+
         v5_report = v5.to_jsonable(raw_v5_report)
         stumps_missing = stumps_not_detected(v5_report)
         debug_artifacts = _collect_v5_artifacts(debug_dir)
+        radar_frame_path = os.path.join(debug_dir, RADAR_FRAME_FILE)
+        if os.path.isfile(radar_frame_path):
+            debug_artifacts["radar_frame"] = radar_frame_path
 
         _progress(75.0, "Validating V5 speed result")
         speed_res = resolve_speed_result(v5_report)
@@ -745,7 +782,7 @@ def run_v5_pipeline(
         writer = ExcelReportWriter(excel_report_path)
         writer.add_delivery_row({
             "filename": os.path.basename(video_path),
-            "radar_speed": radar_speed,
+            "radar_speed": radar["speed_kmh"],
             "calculated_speed": speed_res.speed_kmh,
             "c1_c2_speed": speed_res.main_v5_speed_kmh if speed_res.main_v5_speed_kmh is not None else speed_res.along_pitch_average_kmh,
             "calibration_status": v5_cal.get("status") or "INVALID_CALIBRATION",
@@ -782,6 +819,7 @@ def run_v5_pipeline(
         app_report["speed"]["primary_rejection_reason"] = STUMPS_NOT_DETECTED_MSG
     else:
         app_report["stumps_detected"] = True
+    app_report["radar"] = radar
     write_application_report(app_report, json_report_path)
 
     _progress(100.0, "Analysis complete")
@@ -819,6 +857,7 @@ def run_v5_pipeline(
         "diagnostic_video": None,
         "debug_dir": debug_dir,
         "debug_artifacts": {k: v for k, v in debug_artifacts.items() if v},
+        "radar": radar,
         "speed": app_report["speed"],
         "video": app_report["video"],
         "calibration": app_report["calibration"],

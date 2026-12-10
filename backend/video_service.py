@@ -405,6 +405,7 @@ class VideoService:
             "line_calibration_debug": "line_calibration_debug.png",
             "homography_debug": "homography_debug.png",
             "release_debug": "release_debug.png",
+            "radar_frame": "radar_frame.jpg",
         }
 
         def _url_builder(kind: str, _path: str) -> Optional[str]:

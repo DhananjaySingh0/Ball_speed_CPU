@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # PRO CORPORATE LEAGUE: Cricket Bowling Speed Analyzer
 ## Production-Grade Cricket Ball Speed Measurement System (Zoota Style)
 
@@ -242,6 +241,3 @@ python -m unittest tests.test_live_session tests.test_live_gate_frontend -v
 #    tests of frontend/static/input-validation.js (tests/frontend/input_validation.test.html, same runner)
 python -m unittest tests.test_input_video_validation tests.test_live_gate_frontend -v
 ```
-=======
-# Ball_test_speed_
->>>>>>> origin/main

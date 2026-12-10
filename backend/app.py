@@ -790,6 +790,7 @@ def download_task_debug_artifact(task_id: str, artifact_name: str):
         "line_calibration_debug.png": ("line_calibration_debug", "image/png"),
         "homography_debug.png": ("homography_debug", "image/png"),
         "release_debug.png": ("release_debug", "image/png"),
+        "radar_frame.jpg": ("radar_frame", "image/jpeg"),
     }
     if artifact_name not in artifact_map:
         raise HTTPException(status_code=400, detail="Unknown artifact name.")
