@@ -19,6 +19,8 @@ services:
       - HOST=0.0.0.0
       - CORS_ORIGINS=${CORS_ORIGINS:-*}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - BALL_DETECT_WORKERS=${BALL_DETECT_WORKERS:-0}
+      - BALL_CPU_THREADS=${BALL_CPU_THREADS:-0}
       - MAX_UPLOAD_SIZE_MB=${MAX_UPLOAD_SIZE_MB:-500}
       - APP_API_KEY=${APP_API_KEY:-}
       - APP_PUBLIC_BASE_URL=${APP_PUBLIC_BASE_URL:-}
@@ -37,7 +39,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 4096M
+          memory: 8192M
         reservations:
           memory: 1024M
     logging:

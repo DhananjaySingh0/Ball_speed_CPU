@@ -49,7 +49,7 @@ logger = logging.getLogger("ZootaDRS.Server")
 app = FastAPI(
     title="Zoota Cricket Vision & DRS Calibration Platform",
     description="Professional Cricket Stump Detection, 20.12m DRS Line, Ball Tracking & Bowling Speed Analysis",
-    version="2.0.0"
+    version="2.1.0"
 )
 
 # CORS configuration: configurable via CORS_ORIGINS environment variable

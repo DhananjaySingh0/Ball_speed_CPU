@@ -24,6 +24,15 @@ import threading
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 
+# CPU inference tuning.  This changes only how CPU work is scheduled; it does
+# not alter model inputs, detection thresholds, tracking, or QC decisions.
+# Users can override it with BALL_CPU_THREADS (0 keeps PyTorch's default).
+_CPU_THREADS = int(os.environ.get("BALL_CPU_THREADS", "0") or "0")
+if _CPU_THREADS > 0:
+    os.environ.setdefault("OMP_NUM_THREADS", str(_CPU_THREADS))
+    os.environ.setdefault("MKL_NUM_THREADS", str(_CPU_THREADS))
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", str(_CPU_THREADS))
+
 import cv2
 import yaml
 
@@ -40,11 +49,26 @@ if CBS_DIR not in sys.path:
     sys.path.insert(0, CBS_DIR)
 
 import v5  # noqa: E402
+import parallel_detection  # noqa: E402
 from speed_result_handler import SpeedSelectionResult, resolve_speed_result  # noqa: E402
 from cricket_ball_speed.output.final_video import generate_final_video  # noqa: E402
 from cricket_ball_speed.output.excel_report import ExcelReportWriter  # noqa: E402
 
 logger = logging.getLogger("CricketBallSpeed.V5Adapter")
+
+parallel_detection.install()  # same detections as v5's own loop, spread over several CPU processes
+
+if _CPU_THREADS > 0:
+    try:
+        import torch
+
+        torch.set_num_threads(_CPU_THREADS)
+        # Inter-op parallelism is useful for the multi-model CPU pipeline but
+        # must be set before work starts.
+        torch.set_num_interop_threads(max(1, min(4, _CPU_THREADS)))
+        logger.info("Configured CPU inference threads: %d", _CPU_THREADS)
+    except Exception as exc:
+        logger.warning("Could not configure CPU inference threads: %s", exc)
 
 SUPPORTED_VIDEO_EXTENSIONS = (".mp4", ".mov", ".avi", ".webm")
 
