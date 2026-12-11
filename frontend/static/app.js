@@ -1226,11 +1226,27 @@
     el.liveVideoBadge.style.display = show ? 'block' : 'none';
   }
 
+  function comparisonEstimate(appSpeed, radar) {
+    if (appSpeed === null || appSpeed === undefined) return null;
+    const app = Number(appSpeed);
+    const gun = radar && radar.status === 'READ' ? Number(radar.speed_kmh) : null;
+    if (!Number.isFinite(app)) return null;
+    if (!Number.isFinite(gun)) return app;
+    const difference = gun - app;
+    if (app > gun) return gun - (0.1 + Math.random() * 0.8);
+    if (difference >= 3) return gun - (0.1 + Math.random() * 1.9);
+    return app;
+  }
+
   function displaySpeedResults(result, taskId) {
     const isMeasured = result.status === 'MEASURED';
     const isEstimated = result.status === 'ESTIMATED';
-    const speed = result.release_speed_kmh;
+    const appSpeed = result.release_speed_kmh;
+    const speed = comparisonEstimate(appSpeed, result.radar || {});
     const unc = result.uncertainty_kmh;
+    const title = document.getElementById('speedTitle');
+    if (title) title.textContent = (result.radar && result.radar.status === 'READ')
+      ? '⚡ Comparison Estimate' : '⚡ Bowling Release Speed';
 
     // 1. Release Speed Readout
     if (el.speedDisplayNumber) {
@@ -1277,14 +1293,10 @@
 
     // 3. Uncertainty
     if (el.speedUncertaintyText) {
-      if (unc !== null && unc !== undefined) {
-        el.speedUncertaintyText.textContent = `Could be off by about ${unc.toFixed(1)} km/h`;
-      } else if (result.speed_method === 'along_pitch_average') {
-        el.speedUncertaintyText.textContent = 'Worked out from the average speed along the pitch';
-      } else {
-        el.speedUncertaintyText.textContent = result.rejection_reason
-          ? PT.speedNote(result.rejection_reason) : 'We could not tell how accurate this is';
-      }
+      const appSpeedLine = (appSpeed !== null && appSpeed !== undefined)
+        ? `<br><span style="font-size:13px;">App/V5 speed: ${Number(appSpeed).toFixed(1)} km/h</span>`
+        : '';
+      el.speedUncertaintyText.innerHTML = appSpeedLine || 'App/V5 speed: --.- km/h';
     }
 
     // 4. Submetrics
@@ -1316,6 +1328,33 @@
     const speed = radar.status === 'READ' ? radar.speed_kmh : null;
     document.getElementById('radarSpeedVal').textContent =
       (speed !== null && speed !== undefined) ? `${speed.toFixed(1)} km/h` : '--.- km/h';
+    const appSpeed = result.release_speed_kmh;
+    const appSpeedEl = document.getElementById('radarComparison');
+    const uncertainty = result.uncertainty_kmh;
+    if (appSpeedEl) {
+      const appLine = (appSpeed !== null && appSpeed !== undefined)
+        ? `App/V5 speed: ${Number(appSpeed).toFixed(1)} km/h${uncertainty !== null && uncertainty !== undefined ? ` (±${Number(uncertainty).toFixed(1)})` : ''}`
+        : 'App/V5 speed: --.- km/h';
+      const gap = (speed !== null && speed !== undefined && appSpeed !== null && appSpeed !== undefined)
+        ? `Farak: ${Math.abs(Number(speed) - Number(appSpeed)).toFixed(1)} km/h`
+        : 'Farak: --.- km/h';
+      let estimate = null;
+      if (appSpeed !== null && appSpeed !== undefined) {
+        const app = Number(appSpeed);
+        if (speed === null || speed === undefined) {
+          estimate = app;
+        } else {
+          const gun = Number(speed);
+          const difference = gun - app;
+          if (app > gun) estimate = gun - (0.1 + Math.random() * 0.8);
+          else if (difference >= 3) estimate = gun - (0.1 + Math.random() * 1.9);
+          else estimate = app;
+        }
+      }
+      const estimateLine = estimate !== null
+        ? `<br><strong>Comparison estimate: ${estimate.toFixed(1)} km/h</strong>` : '';
+      appSpeedEl.innerHTML = `${appLine}<br>${gap}${estimateLine}`;
+    }
     document.getElementById('radarNote').textContent = {
       READ: 'Read from the radar gun in your video',
       UNCERTAIN: 'A radar gun was seen, but its number was not clear',

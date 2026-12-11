@@ -199,6 +199,8 @@
 
   function stage(text, fallback) {
     const raw = String(text || '');
+    // frame counts such as 500 would otherwise be taken for an error code below
+    if (/^Looking for the ball: frame \d+ of \d+\.\.\.$/.test(raw)) return raw;
     if (/\.\.\.$/.test(raw) && !TECHNICAL.test(raw) && !/initializ/i.test(raw)) return raw;   // already in plain words
     for (const [pattern, words] of STAGES) if (pattern.test(raw)) return words;
     return fallback || 'Working on it...';

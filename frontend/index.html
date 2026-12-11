@@ -27,7 +27,7 @@
         <span class="status-dot"></span>
         <span id="systemStatusText">Ready</span>
       </div>
-      <div class="status-pill" title="App version">v2.1</div>
+      <div class="status-pill" title="App version">v2.2</div>
     </div>
   </header>
 
@@ -221,7 +221,7 @@
 
           <!-- Speed Hero Card -->
           <div class="speed-hero-card">
-            <span class="speed-title">⚡ Bowling Release Speed</span>
+            <span id="speedTitle" class="speed-title">⚡ Bowling Release Speed</span>
             <div class="speed-readout">
               <span id="speedDisplayNumber">--.-</span>
               <span class="speed-unit">KM/H</span>
@@ -256,6 +256,7 @@
           <div id="radarCard" class="panel-card" style="padding: 18px; text-align: center; display: none;">
             <span class="submetric-label">📡 Radar Gun Reading</span>
             <div id="radarSpeedVal" class="submetric-val" style="font-size: 28px;">--.- km/h</div>
+            <div id="radarComparison" class="speed-uncertainty-text" style="margin-top: 8px; line-height: 1.7;">App/V5 speed: --.- km/h<br>Farak: --.- km/h</div>
             <div id="radarNote" class="speed-uncertainty-text"></div>
             <a id="radarFrameLink" href="#" target="_blank" rel="noopener" style="display: none;">See the radar gun picture</a>
           </div>
@@ -431,7 +432,7 @@
   <script src="/static/plain-language.js"></script>
   <script src="/static/live-gate.js"></script>
   <script src="/static/input-validation.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20261211-2"></script>
   <script src="/static/setup-validation.js"></script>
 </body>
 </html>

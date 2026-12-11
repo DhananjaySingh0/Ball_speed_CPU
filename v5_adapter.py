@@ -74,6 +74,9 @@ SUPPORTED_VIDEO_EXTENSIONS = (".mp4", ".mov", ".avi", ".webm")
 
 # V5 uses module-level SCALE_HITS during run_detection; serialize calls to keep runs isolated.
 _V5_RUN_LOCK = threading.Lock()
+# On 4K video the far stumps shrink too much at v5's normal stump-detection size and are missed
+_STUMP_IMGSZ = v5.STUMP_IMGSZ
+_STUMP_IMGSZ_4K = 1920
 _MODEL_CACHE_LOCK = threading.Lock()
 _MODEL_CACHE: Dict[str, Any] = {}
 
@@ -645,6 +648,28 @@ def write_application_report(report: Dict[str, Any], json_report_path: str) -> s
     return json_report_path
 
 
+def _copy_1080p(video_path: str, folder: str) -> Optional[str]:
+    """A 1080p copy of a video larger than that, in `folder`; None for smaller videos or if it cannot be made."""
+    cap = cv2.VideoCapture(video_path)
+    long_side = max(cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if long_side <= 2560 or not ffmpeg_bin:
+        return None
+    path = os.path.join(folder, "radar_1080p.mp4")
+    try:
+        subprocess.run(
+            [ffmpeg_bin, "-loglevel", "error", "-y", "-i", video_path,
+             "-vf", "scale=1920:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=area,format=yuv420p",
+             "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-fps_mode", "passthrough", "-an", path],
+            check=True, capture_output=True, timeout=300,
+        )
+    except Exception as exc:
+        logger.warning("Could not make a 1080p copy for the radar reader: %s", exc)
+        return None
+    return path
+
+
 def read_radar(video_path: str, output_dir: str, manual_speed: Optional[float] = None) -> Dict[str, Any]:
     """
     The radar gun reading for a delivery, kept apart from the camera estimate: it never changes it.
@@ -663,7 +688,9 @@ def read_radar(video_path: str, output_dir: str, manual_speed: Optional[float] =
             sys.path.append(RADAR_DIR)
         from radar_gun import read_radar_speed
 
-        reading = read_radar_speed(video_path, output_dir=output_dir)
+        # the reader misjudges the gun's digits on 4K frames, so it gets a 1080p copy; the speed engine does not
+        with tempfile.TemporaryDirectory() as folder:
+            reading = read_radar_speed(_copy_1080p(video_path, folder) or video_path, output_dir=output_dir)
         result.update({k: reading.get(k) for k in (
             "status", "speed_kmh", "message", "unit", "raw_value", "frame_index", "time_s", "confidence")})
     except Exception as exc:
@@ -737,7 +764,18 @@ def run_v5_pipeline(
             models = load_v5_models(config_dir=config_dir, model_overrides=model_overrides)
 
             _progress(30.0, "Running V5 calibration, ball tracking, and 3D speed estimation")
+            shown = [30]
+
+            def _frames(done: int, total: int) -> None:
+                pct = 30 + (68 - 30) * done // total          # ball detection fills 30% to 68%
+                if pct > shown[0]:
+                    shown[0] = pct
+                    _progress(float(pct), f"Looking for the ball: frame {done} of {total}...")
+
             with _V5_RUN_LOCK:
+                parallel_detection.progress_callback = _frames
+                long_side = max(int(video_probe["width"]), int(video_probe["height"]))
+                v5.STUMP_IMGSZ = _STUMP_IMGSZ_4K if long_side > 2560 else _STUMP_IMGSZ
                 raw_v5_report = v5.process_video(
                     video_path=working_video_path,
                     ball_model=models["ball"],
