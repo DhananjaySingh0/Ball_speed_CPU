@@ -65,9 +65,14 @@ def _init_worker(model_path, overrides, threads):
     import torch
     from ultralytics import YOLO
     threading.Thread(target=_exit_with_parent, daemon=True).start()
-    torch.set_num_threads(threads)
     _worker_model = YOLO(model_path)
     _worker_model.overrides.update(overrides)
+    # ultralytics resets torch to up to 8 threads when it sets its predictor up, on the first prediction.
+    # Make that first prediction here and set this worker's share afterwards, or every worker would use
+    # all the CPUs and they would slow each other down badly.
+    _worker_model.predict(np.zeros((64, 64, 3), np.uint8), imgsz=64, verbose=False)
+    torch.set_num_threads(threads)
+    cv2.setNumThreads(threads)
 
 
 def _detect(frame, roi_px, scales, conf, top_k):

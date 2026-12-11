@@ -49,7 +49,7 @@ logger = logging.getLogger("ZootaDRS.Server")
 app = FastAPI(
     title="Zoota Cricket Vision & DRS Calibration Platform",
     description="Professional Cricket Stump Detection, 20.12m DRS Line, Ball Tracking & Bowling Speed Analysis",
-    version="2.2.0"
+    version="2.3.0"
 )
 
 # CORS configuration: configurable via CORS_ORIGINS environment variable
@@ -126,7 +126,7 @@ def health_check():
     return {
         "status": "healthy",
         "service": "cricket-ball-speed",
-        "version": "2.0.0"
+        "version": "2.3.0"
     }
 
 # Initialize engines and services
@@ -231,7 +231,7 @@ def get_system_status():
 
     return {
         "status": "online",
-        "version": "2.0.0",
+        "version": "2.3.0",
         "device": {
             "cuda_available": cuda_avail,
             "device_name": device_name,
