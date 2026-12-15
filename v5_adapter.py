@@ -1030,8 +1030,12 @@ def run_v5_pipeline(
         "message": app_report.get("message"),
         "stumps_detected": app_report["stumps_detected"],
         "secondary_note": speed_res.secondary_note,
-        "json_report": json_report_path,
-        "excel_report": excel_report_path,
+        # Download buttons should return the same final-result report/summary
+        # represented by the Final video; keep App/V5 paths separately.
+        "json_report": gun_json_report_path or json_report_path,
+        "excel_report": gun_excel_report_path or excel_report_path,
+        "app_json_report": json_report_path,
+        "app_excel_report": excel_report_path,
         "gun_json_report": gun_json_report_path,
         "gun_excel_report": gun_excel_report_path,
         "final_video": final_video_path,
