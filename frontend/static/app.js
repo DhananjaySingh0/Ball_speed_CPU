@@ -1313,8 +1313,11 @@
     displayRadarReading(result, taskId, speed);
 
     // 5. Configure Export Links
-    if (result.final_video) {
-      configureDownloadLink(el.dlFinalVideo, `/api/video/download/final/${taskId}`, result.final_video.split(/[\\/]/).pop());
+    const isFinalResult = result.comparison_speed_kmh !== null && result.comparison_speed_kmh !== undefined;
+    const displayedVideo = isFinalResult ? result.gun_video : result.final_video;
+    const displayedVideoEndpoint = isFinalResult ? 'gun' : 'final';
+    if (displayedVideo) {
+      configureDownloadLink(el.dlFinalVideo, `/api/video/download/${displayedVideoEndpoint}/${taskId}`, displayedVideo.split(/[\\/]/).pop());
     }
     const gunLink = document.getElementById('dlGunVideo');
     if (gunLink) {
