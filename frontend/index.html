@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cricket Bowling Speed Checker</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/setup-validation.css">
+  <link rel="stylesheet" href="/static/live-gate.css">
+  <link rel="stylesheet" href="/static/input-validation.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%23ef4444'/><path d='M30 15 Q50 50 30 85 M70 15 Q50 50 70 85' stroke='white' stroke-width='4' fill='none'/></svg>">
+</head>
+<body>
+
+  <!-- Clean Top Navigation Header -->
+  <header class="top-header">
+    <div class="brand-wrapper">
+      <div class="brand-icon-box">🏏</div>
+      <div class="brand-titles">
+        <span class="brand-league">PRO CORPORATE LEAGUE • CRICKET SPEED QUEEN</span>
+        <span class="brand-sub">CRICKET BOWLING SPEED CHECK</span>
+      </div>
+    </div>
+
+    <div class="header-status-group">
+      <div id="systemStatusPill" class="status-pill online">
+        <span class="status-dot"></span>
+        <span id="systemStatusText">Ready</span>
+      </div>
+      <div class="status-pill" title="App version">v2</div>
+    </div>
+  </header>
+
+  <!-- Main Application Container -->
+  <main class="main-container">
+
+    <!-- Mode Selector Cards -->
+    <div style="display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px;">
+      <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #10192b;">
+        Your name or player number
+        <input type="text" id="playerIdInput" maxlength="64" placeholder="Optional - leave empty to continue as a guest" autocomplete="off"
+               style="width: 210px; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; font-weight: 500;">
+      </label>
+      <a href="/static/app-videos.html" style="display: inline-block; padding: 10px 16px; border-radius: 8px; background: #e9ad2f; color: #10192b; font-weight: 700; text-decoration: none;">📱 App Videos</a>
+    </div>
+
+    <section class="mode-selector-wrapper" style="margin-bottom: 24px;">
+      <div id="modeCardVideo" class="mode-card active">
+        <span class="mode-badge">Upload a Video</span>
+        <div class="mode-icon">🎬</div>
+        <div class="mode-content">
+          <h3>UPLOAD A VIDEO</h3>
+          <p>Upload a recorded bowling video to find out how fast you bowled.</p>
+        </div>
+      </div>
+
+      <div id="modeCardLive" class="mode-card">
+        <span class="mode-badge">Live</span>
+        <div class="mode-icon">📹</div>
+        <div class="mode-content">
+          <h3>LIVE CAMERA</h3>
+          <p>Use your camera to record a delivery and see the speed straight away.</p>
+        </div>
+      </div>
+
+      <div id="modeCardSetup" class="mode-card">
+        <span id="setupCardBadge" class="mode-badge">Setup</span>
+        <div class="mode-icon">🎯</div>
+        <div class="mode-content">
+          <h3>CAMERA SETUP CHECK</h3>
+          <p>Make sure your camera is in the right place and can see the whole pitch.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         CAMERA SETUP CHECK (separate test video, separate API)
+         ===================================================================== -->
+    <div id="setupModeView" class="mode-view">
+      <section class="sv-card">
+        <div class="sv-head">
+          <h2>CAMERA SETUP CHECK</h2>
+          <span id="svPill" class="sv-pill">NOT CHECKED YET</span>
+        </div>
+        <p class="sv-intro">Upload a short test video to check that your camera is set up properly for measuring
+          bowling speed. Record at least 5 seconds with the camera held still and the whole pitch in view.
+          Please do not use a bowling video here.</p>
+
+        <div class="sv-actions">
+          <input type="file" id="svFileInput" accept=".mp4,.mov,.avi,.webm" hidden>
+          <button type="button" id="svChooseBtn" class="btn btn-secondary">Choose a Test Video</button>
+          <button type="button" id="svValidateBtn" class="btn btn-primary" disabled>Check My Setup</button>
+          <span id="svFilename" class="sv-filename"></span>
+        </div>
+        <div id="svError" class="sv-error" hidden></div>
+
+        <div id="svProgress" hidden>
+          <div class="sv-meter-head"><span id="svProgressText">Checking...</span><span id="svProgressPct">0%</span></div>
+          <div class="sv-meter"><div id="svProgressFill"></div></div>
+        </div>
+
+        <div id="svResult" hidden style="display: flex; flex-direction: column; gap: 14px;">
+          <div id="svBanner" class="sv-banner" role="status"></div>
+          <div id="svPreview" class="sv-preview"></div>
+          <ul id="svChecks" class="sv-checks"></ul>
+          <div>
+            <div class="sv-meter-head"><span>Steady for the whole test</span><span id="svDuration">0.0 of 5.0 seconds</span></div>
+            <div class="sv-meter"><div id="svMeterFill"></div></div>
+          </div>
+          <button type="button" id="svTrialBtn" class="sv-trial" disabled>Fix the problems above first</button>
+          <p class="sv-note">This result stays until you check again. Please check again if you move the camera or
+            change your recording settings.</p>
+          <div id="svFacts" class="sv-facts"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- =====================================================================
+         MODE 1: VIDEO UPLOAD & ANALYSIS VIEW
+         ===================================================================== -->
+    <div id="videoModeView" class="mode-view active">
+      <!-- Simple Upload & Quick Test Section -->
+      <section class="upload-section">
+        <div id="uploadPanel" class="upload-card-dashed">
+          <div class="upload-icon-circle">⬆</div>
+          <h4>DRAG AND DROP YOUR BOWLING VIDEO HERE, OR CHOOSE A FILE</h4>
+          <p>Upload a bowling video and we will show you the speed automatically.</p>
+          <span class="upload-specs">Works with MP4, MOV, AVI and WEBM videos • Up to 500 MB</span>
+          <input type="file" id="videoFileInput" accept=".mp4,.mov,.avi,.webm" style="display: none;">
+          <div style="margin-top: 14px;">
+            <button id="browseVideoBtn" class="btn btn-primary" style="width: auto; padding: 12px 32px; font-size: 15px;">
+              📁 Choose a Bowling Video
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Test Deliveries -->
+        <div class="sample-videos-bar">
+          <span class="sample-videos-title">⚡ Try a Sample Video:</span>
+          <div id="sampleChipsList" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <span style="font-size: 12px; color: #64748b;">Loading sample videos...</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sleek Progress Bar (Visible while calculating) -->
+      <section id="analysisProgressCard" class="progress-card" style="display: none;">
+        <div class="progress-header">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span class="spinner-icon"></span>
+            <span id="progressStageText" class="progress-stage-name">Working out the bowling speed...</span>
+          </div>
+          <span id="progressPctText" class="progress-pct-readout">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+      </section>
+
+      <!-- Camera setup check of the uploaded video: runs automatically on every upload -->
+      <section id="inputValidationCard" class="iv-card" style="display: none;" aria-label="Camera setup check results">
+        <div class="iv-head">
+          <h3 class="iv-title">CAMERA SETUP CHECK RESULTS</h3>
+          <span id="ivFile" class="iv-file"></span>
+          <button id="ivToggle" class="iv-toggle" type="button" aria-controls="ivBody" aria-expanded="true">Hide results</button>
+        </div>
+        <div id="ivBody" class="iv-body"></div>
+      </section>
+
+      <!-- Main Player & Live Speed Layout -->
+      <section id="videoWorkspace" class="workspace-grid" style="display: none;">
+
+        <!-- Left Column: Video Player with Live Speed Badge Overlay -->
+        <div class="viewport-card">
+          <div class="viewport-header">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <h2 id="videoTitleText" class="viewport-title" style="margin: 0;">
+                <span>Video Preview</span>
+              </h2>
+              <span id="playerStateBadge" class="status-pill">Playing</span>
+            </div>
+          </div>
+
+          <!-- Video Player Wrapper with Broadcast Speed Overlay -->
+          <div class="player-container">
+            <video id="mainVideoPlayer" class="html5-video-player" controls playsinline preload="auto"></video>
+            
+            <!-- Broadcast-style live speed badge overlaid directly on the video -->
+            <div id="liveVideoBadge" class="live-video-speed-badge" style="display: none;">
+              <div class="live-badge-title">BOWLING SPEED</div>
+              <div class="live-badge-speed">
+                <span id="liveBadgeSpeedVal">--.-</span> <span class="live-badge-unit">KM/H</span>
+              </div>
+              <div id="liveBadgeStatus" class="live-badge-status">Estimated</div>
+            </div>
+          </div>
+
+          <!-- Clean Metadata Footer -->
+          <div class="video-meta-footer">
+            <div class="meta-item">
+              <span class="meta-label">File:</span>
+              <span id="metaFilename" class="meta-val">--</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Picture size:</span>
+              <span id="metaResolution" class="meta-val">--</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Smoothness (pictures per second):</span>
+              <span id="metaFps" class="meta-val">--</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Duration:</span>
+              <span id="metaDuration" class="meta-val">--</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Prominent Speed Card & Key Results -->
+        <aside class="side-panel">
+
+          <!-- Speed Hero Card -->
+          <div class="speed-hero-card">
+            <span id="speedTitle" class="speed-title">⚡ Bowling Release Speed</span>
+            <div class="speed-readout">
+              <span id="speedDisplayNumber">--.-</span>
+              <span class="speed-unit">KM/H</span>
+            </div>
+            <div id="speedMphDisplay" style="font-size: 14px; font-weight: 600; color: #94a3b8; margin-top: -4px;">
+              --.- mph
+            </div>
+
+            <div style="margin-top: 10px;">
+              <div id="speedStatusBadge" class="measurement-pill not-measured">
+                Working it out...
+              </div>
+            </div>
+
+            <div id="speedUncertaintyText" class="speed-uncertainty-text">
+              Your accuracy range will appear here
+            </div>
+
+          </div>
+
+          <!-- Radar gun reading: shown separately from the camera speed above -->
+          <div id="radarCard" class="panel-card" style="padding: 18px; text-align: center; display: none;">
+            <span class="submetric-label">📡 Radar Gun Reading</span>
+            <div id="radarSpeedVal" class="submetric-val" style="font-size: 28px;">--.- km/h</div>
+            <div id="radarComparison" class="speed-uncertainty-text" style="margin-top: 8px; line-height: 1.7;">App/V5 speed: --.- km/h<br>Farak: --.- km/h</div>
+            <div id="radarNote" class="speed-uncertainty-text"></div>
+            <a id="radarFrameLink" href="#" target="_blank" rel="noopener" style="display: none;">See the radar gun picture</a>
+          </div>
+
+          <!-- Clean Export Options -->
+          <div id="downloadsPanel" class="panel-card" style="padding: 18px;">
+            <div class="panel-header" style="margin-bottom: 12px;">
+              <h3 class="panel-title" style="font-size: 15px;">📥 Download Your Results</h3>
+            </div>
+            <div style="display: flex; gap: 10px; flex-direction: column;">
+              <a id="dlFinalVideo" class="download-tile disabled" href="#" download style="padding: 12px; display: flex; align-items: center; gap: 12px;">
+                <span class="download-icon" style="font-size: 22px;">🎬</span>
+                <div>
+                  <strong style="display: block; font-size: 14px;">Download Video with Speed</strong>
+                  <small style="color: #64748b;">Your video with the speed shown on it</small>
+                </div>
+              </a>
+              <a id="dlGunVideo" class="download-tile disabled" href="#" download style="padding: 12px; display: none; align-items: center; gap: 12px;">
+                <span class="download-icon" style="font-size: 22px;">🎬</span>
+                <div>
+                  <strong style="display: block; font-size: 14px;">Download Video with Gun Speed</strong>
+                  <small style="color: #64748b;">Your video with the radar gun speed shown on it</small>
+                </div>
+              </a>
+              <a id="dlExcelReport" class="download-tile disabled" href="#" download style="padding: 12px; display: flex; align-items: center; gap: 12px;">
+                <span class="download-icon" style="font-size: 22px;">📊</span>
+                <div>
+                  <strong style="display: block; font-size: 14px;">Download Spreadsheet</strong>
+                  <small style="color: #64748b;">A full summary of your delivery (Excel)</small>
+                </div>
+              </a>
+              <a id="dlJsonReport" class="download-tile disabled" href="#" download style="padding: 12px; display: flex; align-items: center; gap: 12px;">
+                <span class="download-icon" style="font-size: 22px;">📄</span>
+                <div>
+                  <strong style="display: block; font-size: 14px;">Download Detailed Report</strong>
+                  <small style="color: #64748b;">All the details behind your result</small>
+                </div>
+              </a>
+            </div>
+          </div>
+
+        </aside>
+      </section>
+    </div>
+
+    <!-- =====================================================================
+         MODE 2: LIVE CAMERA VIEW
+         ===================================================================== -->
+    <div id="liveModeView" class="mode-view">
+      <div class="workspace-grid">
+
+        <!-- Left Column: Live Camera Viewport -->
+        <div class="viewport-card">
+          <div class="viewport-header">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <h2 class="viewport-title" style="margin: 0;">
+                <span>Live Camera</span>
+              </h2>
+              <span id="cameraStateBadge" class="status-pill">Off</span>
+            </div>
+
+            <div class="viewport-controls" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <select id="cameraDeviceSelect" class="header-btn" style="min-width: 170px; padding: 6px 12px; font-size: 13px;">
+                <option value="default">Default Camera</option>
+              </select>
+              <button id="startCameraBtn" class="btn btn-primary" style="width: auto; padding: 8px 18px; font-size: 13px;">
+                ▶ Start Camera
+              </button>
+              <button id="stopCameraBtn" class="btn btn-danger" style="width: auto; padding: 8px 18px; font-size: 13px; display: none;">
+                ⏹ Stop Camera
+              </button>
+              <button id="recordDeliveryBtn" class="btn btn-primary" style="width: auto; padding: 8px 18px; font-size: 13px; background: #dc2626; display: none;">
+                🔴 Record Delivery
+              </button>
+              <button id="stopRecordBtn" class="btn btn-success" style="width: auto; padding: 8px 18px; font-size: 13px; display: none;">
+                ⏹ Finish &amp; Detect Speed
+              </button>
+            </div>
+          </div>
+
+          <!-- Live Video Canvas Container -->
+          <div class="canvas-container" style="position: relative; width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center;">
+            <video id="liveVideo" autoplay playsinline muted style="display: none; width: 100%; height: 100%; object-fit: contain;"></video>
+            <canvas id="liveCanvas" class="canvas-overlay" style="width: 100%; height: 100%; object-fit: contain;"></canvas>
+
+            <div id="cameraPlaceholder" style="color: #94a3b8; text-align: center; padding: 40px;">
+              <div style="font-size: 48px; margin-bottom: 12px;">📹</div>
+              <h3 style="color: #e2e8f0; margin-bottom: 6px;">Camera is off</h3>
+              <p style="font-size: 13px; max-width: 380px; margin: 0 auto; color: #64748b;">
+                Choose your camera above and click "Start Camera" to see live video, mark the pitch and record bowling deliveries.
+              </p>
+              <p style="font-size: 12px; max-width: 380px; margin: 10px auto 0; color: #64748b;">
+                We will check your camera setup first. Live starts by itself if everything looks good.
+              </p>
+            </div>
+
+            <!-- Canvas HUD -->
+            <div class="canvas-hud">
+              <div id="liveCameraBadge" class="hud-badge warning">
+                <span>CAMERA:</span> <strong id="liveCameraBadgeText">Off</strong>
+              </div>
+              <div id="liveDrsBadge" class="hud-badge drs" style="display: none;">
+                <span>PITCH:</span> <strong id="liveDrsBadgeText">Marked</strong>
+              </div>
+              <div id="liveSetupBadge" class="hud-badge success" style="display: none;">
+                <span>SETUP:</span> <strong id="liveSetupBadgeText">GOOD</strong>
+              </div>
+              <div id="liveRecordIndicator" class="hud-badge danger" style="display: none;">
+                <span>RECORDING:</span> <strong id="liveRecordTimer">00:00</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Calibration & Controls Footer -->
+          <div class="video-meta-footer" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div style="display: flex; gap: 10px;">
+              <button id="liveAutoCalibBtn" class="btn btn-secondary" style="width: auto; padding: 8px 16px; font-size: 13px;" disabled>
+                🎯 Mark the Pitch Automatically
+              </button>
+            </div>
+            <div style="display: flex; gap: 14px; font-size: 13px; color: #64748b;">
+              <span>Picture size: <strong id="liveResolutionText" style="color: #0f172a;">--</strong></span>
+              <span>Pictures per second: <strong id="liveFpsText" style="color: #0f172a;">--</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Column: Live Speed Results & Delivery History -->
+        <aside class="side-panel">
+
+          <!-- Live Speed Card -->
+          <div class="speed-hero-card">
+            <span class="speed-title">⚡ Live Delivery Speed</span>
+            <div class="speed-readout">
+              <span id="liveSpeedNumber">--.-</span>
+              <span class="speed-unit">KM/H</span>
+            </div>
+            <div id="liveSpeedMph" style="font-size: 14px; font-weight: 600; color: #94a3b8; margin-top: -4px;">
+              --.- mph
+            </div>
+
+            <div style="margin-top: 10px;">
+              <div id="liveSpeedStatusBadge" class="measurement-pill not-measured">
+                Waiting for a delivery
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Session Deliveries Log -->
+          <div class="panel-card" style="padding: 18px;">
+            <div class="panel-header" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
+              <h3 class="panel-title" style="font-size: 15px;">📋 Deliveries This Time</h3>
+              <span id="deliveryCountBadge" class="status-pill" style="font-size: 11px;">0 Bowled</span>
+            </div>
+            <div id="liveDeliveriesList" style="display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto;">
+              <div id="liveEmptyDeliveriesMsg" style="font-size: 12px; color: #94a3b8; text-align: center; padding: 16px 0;">
+                No deliveries recorded yet.<br>Click "Record Delivery" to check a ball.
+              </div>
+            </div>
+          </div>
+
+        </aside>
+
+      </div>
+    </div>
+
+  </main>
+
+  <script src="/static/plain-language.js"></script>
+  <script src="/static/live-gate.js"></script>
+  <script src="/static/input-validation.js"></script>
+  <script src="/static/app.js?v=20261214-1"></script>
+  <script src="/static/setup-validation.js"></script>
+</body>
+</html>

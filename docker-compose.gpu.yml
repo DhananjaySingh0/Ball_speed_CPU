@@ -1,0 +1,14 @@
+# GPU server override: gives the app one NVIDIA GPU.
+# Needs the NVIDIA driver and NVIDIA Container Toolkit on the host.
+# docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+services:
+  cricket-speed:
+    deploy:
+      resources:
+        limits:
+          memory: 12G
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

@@ -1,0 +1,67 @@
+/* Camera Setup Validation (separate from style.css; scoped to #setupModeView and its mode card) */
+.mode-selector-wrapper { flex-wrap: wrap; }
+/* three cards are narrower than two: keep every corner badge clear of its title */
+.mode-selector-wrapper .mode-card { min-width: 260px; padding-top: 34px; }
+#setupCardBadge.ready { background: #dcfce7; color: #166534; }
+#setupCardBadge.notready { background: #fee2e2; color: #991b1b; }
+
+.sv-card {
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--border-radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sv-card [hidden] { display: none !important; }
+.sv-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sv-head h2 { font-size: 16px; font-weight: 800; color: var(--navy-primary); letter-spacing: 0.3px; }
+.sv-intro { font-size: 13px; color: var(--navy-light); line-height: 1.5; }
+
+.sv-pill { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 9999px; background: var(--bg-tertiary); color: var(--navy-light); }
+.sv-pill.ready { background: #dcfce7; color: #166534; }
+.sv-pill.notready { background: #fee2e2; color: #991b1b; }
+
+.sv-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.sv-actions .btn { width: auto; padding: 10px 18px; font-size: 13px; }
+.sv-filename { font-size: 12px; color: var(--navy-light); word-break: break-all; }
+
+.sv-card .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.sv-error { font-size: 13px; color: #991b1b; background: var(--danger-bg); border-radius: var(--border-radius-sm); padding: 10px 12px; }
+
+.sv-banner { font-weight: 800; font-size: 18px; text-align: center; padding: 14px; border-radius: var(--border-radius-sm); }
+.sv-banner.ready { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+.sv-banner.notready { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+
+.sv-preview { background: #223d2c; border-radius: var(--border-radius-sm); overflow: hidden; display: flex; justify-content: center; }
+.sv-preview img { display: block; max-width: 100%; height: auto; }
+.sv-preview-missing { color: #d1fae5; font-size: 13px; padding: 40px 16px; text-align: center; }
+
+.sv-checks { list-style: none; display: flex; flex-direction: column; }
+.sv-checks li { display: grid; grid-template-columns: 18px 1fr auto; column-gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--bg-tertiary); align-items: start; }
+.sv-mark { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid currentColor; font-size: 10px; font-weight: 800; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+.sv-name { font-size: 13px; color: var(--navy-primary); font-weight: 600; }
+.sv-reason { grid-column: 2 / 4; font-size: 12px; color: #64748b; line-height: 1.45; overflow-wrap: anywhere; }
+.sv-state { font-size: 12px; font-weight: 700; }
+.sv-pass .sv-mark, .sv-pass .sv-state { color: #15803d; }
+.sv-fail .sv-mark, .sv-fail .sv-state { color: #b91c1c; }
+.sv-fail .sv-reason { color: #b91c1c; }
+
+.sv-meter-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; color: var(--navy-primary); margin-bottom: 6px; }
+.sv-meter { height: 7px; border-radius: 9999px; background: var(--bg-tertiary); overflow: hidden; }
+.sv-meter > div { height: 100%; width: 0; background: #15803d; transition: width 0.3s ease; }
+.sv-meter > div.fail { background: #b91c1c; }
+
+.sv-trial { width: 100%; border: 0; border-radius: var(--border-radius-sm); padding: 13px; font-weight: 800; font-size: 14px; color: #fff; background: #15743f; cursor: pointer; }
+.sv-trial:disabled { background: #94a3b8; cursor: not-allowed; }
+.sv-note { font-size: 12px; color: #64748b; line-height: 1.45; }
+
+.sv-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.sv-facts div { background: var(--bg-secondary); border-radius: var(--border-radius-sm); padding: 8px 10px; font-size: 12px; color: #64748b; }
+.sv-facts strong { display: block; color: var(--navy-primary); font-size: 13px; overflow-wrap: anywhere; }

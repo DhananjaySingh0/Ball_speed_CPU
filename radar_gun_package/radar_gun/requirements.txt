@@ -1,0 +1,4 @@
+opencv-python>=4.8.0,<5.0.0
+numpy>=1.24.0
+# OCR for the gun's display; its models ship inside the wheel, so it runs offline
+rapidocr_onnxruntime>=1.3.0
